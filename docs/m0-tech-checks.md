@@ -17,6 +17,8 @@ PDD Kit を 0.0.18 から 0.0.20 に更新した。固定されている Verus �
 
 書き方の決まりは [ADR 0001](adr/0001-verus-conventions.md) にまとめた。
 
+GitHub の runner では rustup の Rust が使われるので、trust gate のために `rust-src` コンポーネントを追加する(rustup のないコンテナでの再現では分からなかった)。
+
 trust gate は、ビルドに影響する環境変数と PATH も検査する。手元で `C_INCLUDE_PATH` などを設定している場合や、`cargo-sqlx` を標準外の場所に置いている場合は失敗する。
 
 ## Sudachi

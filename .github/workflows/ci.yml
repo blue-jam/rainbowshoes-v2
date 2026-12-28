@@ -81,6 +81,8 @@ jobs:
           path: ~/.pdd-kit/tools
           key: pdd-kit-tools-${{ runner.os }}-${{ env.PDD_KIT_VERSION }}
       - run: pdd-kit tool verus install
+      - name: Add the standard library's source, which the trust gate reads
+        run: rustup component add rust-src --toolchain 1.100.0
       - name: Check the committed trust gate is current
         run: pdd-kit tool verus trust-gate --check
       - name: Verify every Verus crate and its trust account
