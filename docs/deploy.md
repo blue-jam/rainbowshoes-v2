@@ -1,0 +1,64 @@
+# Coolify へのデプロイ手順
+
+公開先は `https://rainbowshoes.moe`(staging はありません)。イメージは GitHub Actions が作って GHCR に置き、サーバーではビルドしません。
+
+## 0. 前提
+
+`main` への push で CI がすべて成功し、次の3つのイメージが GHCR にあること。
+
+- `ghcr.io/blue-jam/rainbowshoes-v2-api`
+- `ghcr.io/blue-jam/rainbowshoes-v2-web`
+- `ghcr.io/blue-jam/rainbowshoes-v2-opensearch`
+
+GitHub の各パッケージの **Package settings → Change visibility** で **Public** にします(非公開のままにする場合は、サーバーで `docker login ghcr.io` が必要です)。
+
+## 1. サーバーの準備(一度だけ)
+
+サーバーにログインして実行します。OpenSearch の起動に必要です。
+
+```bash
+echo 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-opensearch.conf
+sudo sysctl --system
+sysctl vm.max_map_count   # 262144 以上ならよい
+free -h                   # available が 6GB 以上あることを確認
+```
+
+## 2. DNS(star-domain)
+
+1. `rainbowshoes.moe` の今の CNAME レコード(旧サーバー宛て)を削除する。
+2. `rainbowshoes.moe` の A レコードを `160.251.174.111` で追加する。AAAA は追加しない。
+3. `dig +short rainbowshoes.moe` が `160.251.174.111` だけを返すまで待つ(TTL は1時間)。
+
+証明書は Coolify のプロキシが Let's Encrypt から自動で取得します。80 番と 443 番が外から届く必要があります。
+
+## 3. Coolify でリソースを作る
+
+1. プロジェクトと環境を選び、**+ New** → **Public Repository** で `https://github.com/blue-jam/rainbowshoes-v2` を指定する。
+2. **General → Build pipeline** の **Build strategy** を **Compose** にする。
+3. **Base Directory** は `/`、**Docker Compose Location** は `/deploy/compose.yaml`。
+4. 環境変数 `POSTGRES_PASSWORD` を設定する。値は `openssl rand -hex 32` で作る(接続 URL に入るので、英数字だけにする)。
+5. **Domains → Add domain** で次の2つを追加する。
+
+   | Service | 指定する URL |
+   | --- | --- |
+   | web | `https://rainbowshoes.moe:3000` |
+   | api | `https://rainbowshoes.moe:8080/api` |
+
+   `:3000` と `:8080` はコンテナ側のポートで、利用者は通常の 443 番でアクセスします。`postgres`、`opensearch`、`worker` にはドメインを付けません。
+6. **Advanced → Proxy → Path prefixes** を **Keep paths as-is** にする。API は `/api` を含むパスを受け付けるので、削られると 404 になります。
+7. **Deploy** を押す。
+
+## 4. 確認
+
+```bash
+curl -i https://rainbowshoes.moe/            # 200、「準備中です。」
+curl -i https://rainbowshoes.moe/api/healthz # 200
+curl -i https://rainbowshoes.moe/api/readyz  # 200(503 ならデータベースに接続できていない)
+```
+
+Coolify の画面で、5つのサービスがすべて healthy であることも確認します。
+
+## 更新と切り戻し
+
+- 更新: CI の成功後に、Coolify で **Deploy** を押す。
+- 切り戻し: 環境変数 `IMAGE_TAG` に、戻したいコミットの完全な SHA を設定して **Deploy** を押す。

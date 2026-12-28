@@ -1,0 +1,62 @@
+# rainbowshoes v2
+
+好きなキャラクターのグッズを探すサービスです。Rust、Next.js、OpenSearch で作り直しています。いまは土台だけで、機能はありません。
+
+- 計画: [docs/PLAN.md](docs/PLAN.md)
+- 判断の記録: [docs/adr](docs/adr)
+- デプロイ: [docs/deploy.md](docs/deploy.md)
+- 証明している仕様: [plans](plans)
+
+## 必要なもの
+
+- Docker
+- Rust 1.100.0(`rust-toolchain.toml` で自動選択)
+- Node.js 26、pnpm 12
+- 証明する場合は [PDD Kit](https://github.com/githubnext/pdd-kit) 0.0.20
+
+## 開発
+
+```bash
+docker compose up -d --wait
+export DATABASE_URL=postgres://rainbowshoes:rainbowshoes@localhost:5432/rainbowshoes
+cargo run --bin api
+cargo run --bin worker
+cd apps/web && pnpm install && pnpm dev
+```
+
+5432 番が使用中なら、`POSTGRES_PORT=15432 docker compose up -d` のように変えて、`DATABASE_URL` も合わせます。
+
+## 検査
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace                 # PostgreSQL が必要
+cargo deny check
+cd apps/web && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm e2e
+```
+
+### 証明
+
+```bash
+pdd-kit tool verus install             # 初回だけ
+eval "$(pdd-kit tool env)"
+node .github/pdd-kit/trust-gate.mjs verus --crate crates/domain
+node .github/pdd-kit/trust-gate.mjs verus --crate crates/app
+```
+
+`requires` と `ensures` の書き方は [ADR 0001](docs/adr/0001-verus-conventions.md) に従います。
+
+### 生成物
+
+- SQL を変えたら `cargo sqlx prepare --workspace` を実行し、`.sqlx` をコミットする(sqlx-cli 0.9.1)。
+- API を変えたら `apps/web` で `pnpm generate:api` を実行する。
+- PDD Kit を更新したら `pdd-kit tool verus trust-gate` を実行し、CI の版とコマンドも合わせる。
+
+## コミットしないもの
+
+秘密情報、通販サイトの HTML と画像、外部のデータ、学習データ。テストの fixture は、構造だけを再現した自作の HTML にします。
+
+## ライセンス
+
+UNLICENSED です。利用、改変、再配布を許諾しません。[LICENSE](LICENSE) を参照してください。

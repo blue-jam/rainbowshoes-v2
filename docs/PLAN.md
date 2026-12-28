@@ -1,6 +1,6 @@
 # rainbowshoes v2 再構成計画
 
-作成日: 2026-12-29 / 状態: 仕様の大枠を承認済み
+作成日: 2026-12-29 / 状態: 仕様の大枠を承認済み。M0 の技術確認を反映([記録](m0-tech-checks.md))
 
 ## 1. 目的と前提
 
@@ -11,7 +11,8 @@
 | 範囲 | 現行の全機能を一括でリリースする |
 | クローラー | Rust で書き直す |
 | 本番環境 | VPS 1台(x86_64、メモリ 12GB)+ Coolify |
-| ドメイン | `rainbowshoes.moe` を引き継ぐ |
+| ドメイン | `rainbowshoes.moe` を引き継ぐ(今は使われていない) |
+| 環境 | 本番だけ。staging は作らない(個人のサービスのため) |
 | ホスティング | GitHub の公開リポジトリ |
 | ライセンス | UNLICENSED(利用、改変、再配布を許諾しない) |
 | ログイン | Firebase Authentication |
@@ -69,16 +70,16 @@
 | 層 | 採用 |
 | --- | --- |
 | Rust | 1.100.0(Verus 0.2026.11.29 が使う版。本番ビルドも同じ版にそろえる) |
-| API | axum 0.8、tokio、sqlx 0.9、utoipa(OpenAPI) |
+| API | axum 0.8、tokio、sqlx 0.9、utoipa 6(OpenAPI) |
 | 認証 | Firebase Authentication(Google ログイン)。API は ID トークンを jsonwebtoken で検証 |
 | クローラー | reqwest、scraper |
 | 推論 | ONNX Runtime(`ort` crate、現時点は 2.0 の RC 版) |
 | 学習 | Python(uv)。開発機か一時的な GPU で実行し、VPS では学習しない |
 | メール | lettre + 外部の SMTP 配信サービス |
-| Web | Next.js 16(App Router)、React 19、TypeScript、pnpm、Node.js 26 LTS |
+| Web | Next.js 16(App Router)、React 19、TypeScript 7、pnpm 12、Node.js 26 LTS。API の型生成だけは TypeScript 5.9 を使う(openapi-typescript が TypeScript 7 で動かないため) |
 | Web の品質 | Biome、Vitest、Playwright |
 | データ | PostgreSQL 18(19 は公開直後のため見送る)、OpenSearch 3.5.0(analysis-sudachi 3.6.0、analysis-icu)。3.10 は公開済みだが、Sudachi プラグインの対応が 3.5 まで |
-| 形態素解析 | Sudachi。OpenSearch はプラグイン、worker は sudachi.rs 0.7.0(crates.io にないので Git のタグを固定)。辞書は SudachiDict |
+| 形態素解析 | Sudachi。OpenSearch はプラグイン、worker は sudachi.rs 0.6.11(crates.io にないので Git のタグを固定)。辞書は SudachiDict の V0 形式([ADR 0002](adr/0002-sudachi-versions.md)) |
 
 ### リポジトリ構成
 
@@ -87,7 +88,9 @@ crates/
   domain/        純粋なロジック(販売状況、照合、ページング、通知対象の選定)
   app/           ハンドラー、ジョブ、外部接続アダプタ、bin/api、bin/worker
 migrations/      sqlx のマイグレーション
-apps/web/        Next.js
+apps/web/        Next.js(codegen/ は API の型生成)
+.github/pdd-kit/ PDD Kit の trust gate(生成物)
+.sqlx/           sqlx のオフラインのクエリ情報(生成物)
 data/            キャラクターと作品のマスタ JSON
 ml/              学習、評価、ONNX 書き出し(Python)
 deploy/          Dockerfile、本番用 compose
@@ -112,6 +115,7 @@ compose.yaml     開発用の PostgreSQL、OpenSearch、Mailpit、Auth Emulator
 
 ### コードの置き方
 
+- `requires` と `ensures` には、何を保証するかが名前で分かる spec 関数の呼び出しだけを書く。そのほかの決まりは [ADR 0001](adr/0001-verus-conventions.md)。
 - 検証済みコードを別の場所へ写さず、本番で実行する関数に `verus! { }` で直接仕様を付ける(PDD Kit の方式)。
 - axum のハンドラーと worker のジョブも、それ自体を検証する。認可の確認やエラーの変換のような、呼び出し周辺の行も証明の対象にする。
 - DB、OpenSearch、HTTP、SMTP の呼び出しは薄いアダプタにして `external_body` で囲み、前提を `// TRUSTED:` コメントに書く。
@@ -125,7 +129,7 @@ compose.yaml     開発用の PostgreSQL、OpenSearch、Mailpit、Auth Emulator
 - 文字の列に対する部分文字列探索を、仕様どおりであると証明できた。候補の照合に使える。作品数が増えるため、大量の名前の一括照合は `aho-corasick` を信頼するアダプタにする。
 - 同じ crate を通常の `cargo build` でビルドできた。
 
-未確認の項目は M0 で試す: sqlx を使うアダプタ、serde と utoipa のマクロを付けた型やハンドラー、crate をまたぐ仕様の参照。
+M0 で、sqlx を使うアダプタ、serde と utoipa のマクロを付けた型やハンドラー、crate をまたぐ仕様の参照も検証できることを確認した。型の置き場所などに制約がある([記録](m0-tech-checks.md))。
 
 ### 仕様の大枠(2026-12-29 承認)
 
@@ -206,7 +210,7 @@ ID は UUIDv7 にする。データを移行しないので、旧 URL の連番 
 ### 検索
 
 - 形態素解析は [Sudachi](https://github.com/WorksApplications/elasticsearch-sudachi) を使い、ICU 正規化を併用する。固有名をまとめる C 単位と、細かく分ける A 単位の両方を索引にする。
-- キャラクター名と作品名は Sudachi のユーザー辞書に登録する。自動登録で名前が増えるので、辞書は定期的に作り直し、新しい索引に再構築してエイリアスを切り替える。稼働中の OpenSearch に辞書を反映できる方法は M0 で確認する。
+- キャラクター名と作品名は Sudachi のユーザー辞書に登録する。自動登録で名前が増えるので、辞書は定期的に作り直し、新しい索引に再構築してエイリアスを切り替える。稼働中の OpenSearch には、版を付けた別名の辞書ファイルを置き、それを指定した新しい索引を作れば、再起動なしで反映できる(同じ名前の上書きは反映されない)。worker と OpenSearch は辞書用のボリュームを共有する。
 - プラグインと辞書を入れた OpenSearch のイメージを CI で作る。辞書の版は OpenSearch と worker でそろえ、リポジトリにはコミットしない。
 - 索引はエイリアス越しに参照し、無停止で再構築できるようにする。
 - 利用者の入力は `simple_query_string` で解釈し、任意の DSL は受け付けない。
@@ -280,7 +284,9 @@ ID は UUIDv7 にする。データを移行しないので、旧 URL の連番 
 - Coolify の Docker Compose 方式でデプロイする。秘密情報は Coolify の環境変数に置き、必須の値は `${VAR:?}` で指定する。
 - **イメージは GitHub Actions でビルドして GHCR に置く。** VPS では Rust のビルドと証明を実行しない。アーキテクチャは `linux/amd64`。
 - 全サービスにヘルスチェックを付ける。
-- 公開時に `rainbowshoes.moe` の DNS を新環境へ切り替える。それまで staging は別のサブドメインに置く。現行の検索用 `sub.rainbowshoes.moe` は、切り替え後に廃止する。
+- `rainbowshoes.moe` は今は使われていないので、M0 から本番をこのドメインに置く。A レコードで VPS を指す。現行の検索用 `sub.rainbowshoes.moe` は廃止する。
+- Coolify で `/` を web、`/api` を api に割り当て、パスの接頭辞は削らない([手順](deploy.md))。
+- Coolify の設定と DNS の変更は、管理者が手順書に沿って行う。
 - ホストで `vm.max_map_count=262144` を設定する。
 - OpenSearch はポートを公開しない。単一ノードで、セキュリティプラグインを無効にする場合は内部ネットワークに限る。
 
@@ -323,11 +329,11 @@ ID は UUIDv7 にする。データを移行しないので、旧 URL の連番 
 
 ## 9. マイルストーン
 
-全機能がそろうまで一般公開しない。staging は M0 から Coolify に置く。
+全機能がそろうまで一般公開しない。staging は作らず、M0 から本番環境に順に反映する。
 
 | M | 内容 | 完了条件 |
 | --- | --- | --- |
-| 0 | 土台: workspace、CI、compose、staging、Verus の追加実験、PDD Kit の更新、Sudachi(プラグイン、ユーザー辞書、sudachi.rs)の確認 | 空の api と web が staging で動き、CI で証明が走る |
+| 0 | 土台: workspace、CI、compose、本番デプロイ、Verus の追加実験、PDD Kit の更新、Sudachi(プラグイン、ユーザー辞書、sudachi.rs)の確認 | 空の api と web が本番で動き、CI で証明が走る |
 | 1 | ドメインとマスタ: スキーマ、取り込み | PAGE、STAT を証明。Wikidata と im@sparql のマスタを投入できる |
 | 2 | クローラー: 対象サイト調査、1サイト対応 | WORK、ING を証明。fixture テストが通る |
 | 3 | キャラクター判定: 名前の抽出と登録、候補生成、評価データ、文章モデル、画像モデル | CHAR を証明。評価用の最小の確認画面を作る。6章の公開の条件を満たす。VPS で処理時間とメモリを実測 |
@@ -351,8 +357,11 @@ ID は UUIDv7 にする。データを移行しないので、旧 URL の連番 
 | Sudachi プラグインが OpenSearch の新しい版に遅れる | OpenSearch は対応版に固定し、プラグインの対応後に上げる。セキュリティ修正で必要なら自分でビルドする |
 | `ort` が RC 版 | 版を固定し、推論を1つのアダプタに閉じ込める |
 | 1台構成で、障害時に全体が止まる | 許容する。外部バックアップから復旧する |
-| 全機能一括で、公開まで時間がかかる | staging で各マイルストーンを確認する |
+| 全機能一括で、公開まで時間がかかる | 各マイルストーンをローカルと CI で確認する |
+| staging がなく、不具合が本番に出る | CI の必須チェックを通したイメージだけを使う。`IMAGE_TAG` で前の版に戻せる |
+| Sudachi の V0 辞書の配布が終わる | プラグインの V1 対応後に、OpenSearch と worker を同時に上げる |
 
 ## 11. 未決事項
 
 1. メール配信サービスはどれにしますか(5章)。M6 までに決める。
+2. 公開前の機能を、本番でどう扱いますか。staging がないため、M4 以降の画面はデプロイすると誰でも見られます。デプロイを公開まで止めるか、アクセス制限をかけるかを M4 までに決める。

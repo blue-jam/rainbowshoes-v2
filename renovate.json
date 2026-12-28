@@ -1,0 +1,16 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "packageRules": [
+    {
+      "description": "Verus, vstd and Rust move together, by hand.",
+      "matchPackageNames": ["vstd", "rust"],
+      "enabled": false
+    },
+    {
+      "description": "The Sudachi plugin decides the OpenSearch release (docs/adr/0002).",
+      "matchPackageNames": ["opensearchproject/opensearch"],
+      "enabled": false
+    }
+  ]
+}
