@@ -1,0 +1,39 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "rainbowshoes API",
+    "description": "",
+    "license": {
+      "name": ""
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/healthz": {
+      "get": {
+        "summary": "Liveness: the process answers HTTP.",
+        "operationId": "healthz",
+        "responses": {
+          "200": {
+            "description": "The process is running"
+          }
+        }
+      }
+    },
+    "/api/readyz": {
+      "get": {
+        "summary": "Readiness: the process can reach what it depends on.",
+        "operationId": "readyz",
+        "responses": {
+          "200": {
+            "description": "Ready to serve"
+          },
+          "503": {
+            "description": "A dependency is unreachable"
+          }
+        }
+      }
+    }
+  },
+  "components": {}
+}
