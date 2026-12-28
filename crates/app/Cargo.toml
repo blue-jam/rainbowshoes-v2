@@ -1,0 +1,30 @@
+[package]
+name = "rainbowshoes-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+default-run = "api"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+rainbowshoes-domain = { path = "../domain" }
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+vstd.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
+
+[package.metadata.verus]
+verify = true
+
+[lints]
+workspace = true

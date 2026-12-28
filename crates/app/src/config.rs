@@ -1,0 +1,71 @@
+//! Settings come from environment variables and are checked at startup.
+
+use std::net::SocketAddr;
+
+use anyhow::Context;
+
+pub struct ApiConfig {
+    pub database_url: String,
+    pub bind: SocketAddr,
+}
+
+pub struct WorkerConfig {
+    pub database_url: String,
+}
+
+impl ApiConfig {
+    pub fn from_env() -> anyhow::Result<Self> {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        let bind = lookup("API_BIND").unwrap_or_else(|| "0.0.0.0:8080".to_owned());
+        Ok(Self {
+            database_url: required(&lookup, "DATABASE_URL")?,
+            bind: bind
+                .parse()
+                .with_context(|| format!("API_BIND is not an address: {bind}"))?,
+        })
+    }
+}
+
+impl WorkerConfig {
+    pub fn from_env() -> anyhow::Result<Self> {
+        Ok(Self {
+            database_url: required(&|name| std::env::var(name).ok(), "DATABASE_URL")?,
+        })
+    }
+}
+
+fn required(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> anyhow::Result<String> {
+    lookup(name)
+        .filter(|value| !value.is_empty())
+        .with_context(|| format!("{name} is required"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lookup<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        |name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    }
+
+    #[test]
+    fn database_url_is_required() {
+        assert!(ApiConfig::from_lookup(lookup(&[])).is_err());
+        assert!(ApiConfig::from_lookup(lookup(&[("DATABASE_URL", "")])).is_err());
+    }
+
+    #[test]
+    fn bind_has_a_default_and_is_checked() {
+        let config = ApiConfig::from_lookup(lookup(&[("DATABASE_URL", "postgres://x")])).unwrap();
+        assert_eq!(config.bind.port(), 8080);
+        let bad = [("DATABASE_URL", "postgres://x"), ("API_BIND", "nowhere")];
+        assert!(ApiConfig::from_lookup(lookup(&bad)).is_err());
+    }
+}
