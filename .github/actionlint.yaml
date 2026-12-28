@@ -1,0 +1,5 @@
+# The Verus step is the command PDD Kit prints. Its quoting is intended.
+paths:
+  .github/workflows/ci.yml:
+    ignore:
+      - 'SC1003'

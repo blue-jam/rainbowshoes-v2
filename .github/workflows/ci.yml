@@ -70,6 +70,8 @@ jobs:
             "https://github.com/githubnext/pdd-kit/releases/download/$PDD_KIT_VERSION/$archive"
           echo "$PDD_KIT_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          # The dependencies, as PDD Kit's installer installs them.
+          npm --prefix "$RUNNER_TEMP/pdd-kit" ci --omit=dev --ignore-scripts --no-audit --no-fund
           mkdir "$RUNNER_TEMP/bin"
           printf '#!/bin/sh\nexec node "%s/pdd-kit/bin/pdd-kit.mjs" "$@"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/bin/pdd-kit"
           chmod +x "$RUNNER_TEMP/bin/pdd-kit"
@@ -84,7 +86,6 @@ jobs:
       - name: Verify every Verus crate and its trust account
         # The command `pdd-kit tool verus knowledge` prints. Copy it again when PDD Kit changes.
         run: |
-          # shellcheck disable=SC1003 # PDD Kit's quoting is intended.
           eval "$(pdd-kit tool env)"
           sh -c 'set -eu
           top="$(pwd)"
