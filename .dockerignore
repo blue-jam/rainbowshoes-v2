@@ -1,0 +1,14 @@
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!LICENSE
+!.sqlx
+!crates
+!migrations
+!apps/web
+apps/web/node_modules
+apps/web/**/node_modules
+apps/web/.next
+apps/web/test-results
+apps/web/playwright-report

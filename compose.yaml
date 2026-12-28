@@ -1,0 +1,42 @@
+# Development dependencies. The app itself runs on the host (see README.md).
+services:
+  postgres:
+    image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    environment:
+      POSTGRES_USER: rainbowshoes
+      POSTGRES_PASSWORD: rainbowshoes
+      POSTGRES_DB: rainbowshoes
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rainbowshoes"]
+      interval: 5s
+      retries: 10
+
+  opensearch:
+    build: deploy/opensearch
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+    ports: ["127.0.0.1:9200:9200"]
+    volumes:
+      - opensearch:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9200/_cluster/health"]
+      interval: 10s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+
+  auth-emulator:
+    build: deploy/auth-emulator
+    ports: ["127.0.0.1:9099:9099"]
+
+volumes:
+  postgres:
+  opensearch:

@@ -1,0 +1,101 @@
+# Production, run by Coolify. Nothing publishes a port: only Coolify's proxy reaches web and api.
+# Set in Coolify: POSTGRES_PASSWORD (letters and digits only, since it goes into a URL).
+x-database-url: &database-url postgres://rainbowshoes:${POSTGRES_PASSWORD:?}@postgres:5432/rainbowshoes
+
+services:
+  web:
+    image: ghcr.io/blue-jam/rainbowshoes-v2-web:${IMAGE_TAG:-main}
+    pull_policy: always
+    restart: unless-stopped
+    mem_limit: 768m
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - 'fetch("http://127.0.0.1:3000/healthz").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))'
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  api:
+    image: ghcr.io/blue-jam/rainbowshoes-v2-api:${IMAGE_TAG:-main}
+    pull_policy: always
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/api/readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  worker:
+    image: ghcr.io/blue-jam/rainbowshoes-v2-api:${IMAGE_TAG:-main}
+    command: ["worker"]
+    pull_policy: always
+    restart: unless-stopped
+    mem_limit: 2g
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # The worker touches this file every 15 seconds while the database answers.
+      test: ["CMD-SHELL", "find /tmp/worker-heartbeat -mmin -1 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  postgres:
+    image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    restart: unless-stopped
+    mem_limit: 1536m
+    environment:
+      POSTGRES_USER: rainbowshoes
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: rainbowshoes
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rainbowshoes"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  opensearch:
+    image: ghcr.io/blue-jam/rainbowshoes-v2-opensearch:${IMAGE_TAG:-main}
+    pull_policy: always
+    restart: unless-stopped
+    mem_limit: 4g
+    environment:
+      discovery.type: single-node
+      # No authentication: the service stays on the internal network.
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms2g -Xmx2g
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - opensearch:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9200/_cluster/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+volumes:
+  postgres:
+  opensearch:
