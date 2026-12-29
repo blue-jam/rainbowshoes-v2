@@ -180,10 +180,10 @@ pub open spec fn the_save_was_recorded(before: Seq<Step>, after: Seq<Step>, ok: 
     exactly_these_steps_ran(before, after, seq![Step::Saved(ok)])
 }
 
-// TRUSTED: returns a batch only when every request succeeded (a listed article the wiki has no text
-// for is left out), lists Wikipedia's records before Wikidata's, and picks each primary work as
-// plans/m1-masters.md says, only among works that get a row (masters/fetch.rs,
-// masters/assemble.rs). The `ensures` states none of this. Tested
+// TRUSTED: returns a batch only when every query succeeded and the Wikipedia dump arrived complete
+// (a listed article the dump doesn't hold is left out), lists Wikipedia's records before Wikidata's,
+// and picks each primary work as plans/m1-masters.md says, only among works that get a row
+// (masters/fetch.rs, masters/dump.rs, masters/assemble.rs). The `ensures` states none of this. Tested
 // against stand-in servers in tests/import.rs.
 #[verifier::external_body]
 pub async fn fetch_masters(importer: &mut Importer) -> (batch: Option<Batch>)

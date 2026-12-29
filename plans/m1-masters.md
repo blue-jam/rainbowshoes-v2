@@ -33,6 +33,19 @@
 
 Wikidata の関係が後から増えて作品がまとまった場合、前の取り込みで作った作品の行は残り、キャラクターはまとめ先にも追加されます。削除しないためで、統合は M7 で行います。
 
+## Wikipedia はダンプから読む(2026-12-29、実装中)
+
+利用者の決定で、Wikipedia の記事を API で取る方式から、データベースダンプを読む方式に変えます。`requires`、`ensures`、テスト例は変わりません。下の表の「自動追加の方法」は、この節で上書きします。
+
+| 項目 | 決定 |
+| --- | --- |
+| 取得元 | `https://dumps.wikimedia.org/jawiki/latest/jawiki-latest-pages-articles.xml.bz2`(2026-12-29 に応答ヘッダーで確認した大きさは 4.8 GB、更新日は 12月1日)。Wikidata は今までどおり問い合わせる |
+| 読み方 | 受信しながら展開して、1回だけ読む。ディスクには置かない。残すのは、Wikidata が挙げた記事と登場人物の一覧記事から取り出した名前だけ |
+| 途中で切れた場合 | 同じファイル(ETag が同じ)なら続きから受信する。最後まで読めなければ、何も保存しない |
+| 記事がダンプにない場合 | その記事を飛ばす |
+| 週1回の取り込み | 前の取り込みから7日以上たち、ダンプが前の取り込みより後(1日の余裕を含む)に更新されていれば実行する。更新がなくても35日たてば実行する(Wikidata の新作を取り込むため) |
+| 問い合わせの間隔 | 1秒以上かかった問い合わせの後は、5秒休む([Wikimedia の robot policy](https://wikitech.wikimedia.org/wiki/Robot_policy)) |
+
 ## こちらで決めたこと(変えられます)
 
 | 項目 | 決定 | 理由 |
@@ -82,7 +95,7 @@ Wikidata の関係が後から増えて作品がまとまった場合、前の�
 
 | 前提 | spec 関数(`ensures`) | 確認方法 |
 | --- | --- | --- |
-| `fetch_masters` は、すべての取得に成功したときだけ項目を返し、Wikipedia の項目を先に並べる。主な作品は、上の表の決まりで選ぶ | `the_fetch_was_recorded` | 代役のサーバーを使うテスト |
+| `fetch_masters` は、問い合わせがすべて成功し、ダンプを最後まで読めたときだけ項目を返し、Wikipedia の項目を先に並べる。主な作品は、上の表の決まりで選ぶ | `the_fetch_was_recorded` | 代役のサーバーを使うテスト |
 | `begin_import` は、1つのトランザクションを開き、ほかの取り込みを排他する。読んだ行のキーは重ならない | `the_load_was_recorded`、`rows_of_every_kind_have_distinct_keys` | 一意制約と結合テスト |
 | `existing_keys` と `fetched_records` は、読んだ行と取得した項目をそのまま返す | `is_the_rows_of`、`is_the_records_of` | 結合テスト、fixture |
 | `save_changes` は、渡された変更をそのトランザクションで書き、コミット後にだけ真を返す | `the_save_was_recorded` | 実物の PostgreSQL を使う結合テスト |

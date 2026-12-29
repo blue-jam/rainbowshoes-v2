@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use std::time::SystemTime;
+
 use vstd::prelude::*;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
@@ -45,9 +47,9 @@ impl Db {
         Ok(Self { pool })
     }
 
-    /// Whether an import of the masters committed within the last week.
-    pub async fn masters_imported_this_week(&self) -> anyhow::Result<bool> {
-        Ok(crate::masters::store::imported_this_week(&self.pool).await?)
+    /// When the masters were last imported.
+    pub async fn last_masters_import(&self) -> anyhow::Result<Option<SystemTime>> {
+        Ok(crate::masters::store::last_import(&self.pool).await?)
     }
 
     pub async fn migrate(&self) -> anyhow::Result<()> {

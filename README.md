@@ -24,6 +24,8 @@ cargo run --bin worker
 cd apps/web && pnpm install && pnpm dev
 ```
 
+worker はマスタがないと、起動してすぐ取り込みを始めます。Wikipedia のダンプ(約 4.8 GB)を受信するので、通信量に注意してください。1回だけ実行する場合は `cargo run --bin worker import-masters` です。
+
 5432 番が使用中なら、`POSTGRES_PORT=15432 docker compose up -d` のように変えて、`DATABASE_URL` も合わせます。
 
 ## 検査

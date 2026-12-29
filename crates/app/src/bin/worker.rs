@@ -1,18 +1,19 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, ensure};
 use rainbowshoes_app::config::WorkerConfig;
 use rainbowshoes_app::db::{Db, ping};
 use rainbowshoes_app::import::{ImportOutcome, Importer, import_masters};
 use rainbowshoes_app::masters::fetch::Sources;
+use rainbowshoes_app::masters::http::PoliteClient;
 use rainbowshoes_app::runtime;
-use rainbowshoes_app::schedule::Schedule;
+use rainbowshoes_app::schedule::{Due, Schedule, due};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 /// The container healthcheck reads this file's age.
 const HEARTBEAT: &str = "/tmp/worker-heartbeat";
-/// The rest after each request to Wikidata or Wikipedia.
+/// The rest after each query; heavy ones get five of these.
 const PAUSE: Duration = Duration::from_secs(1);
 
 #[tokio::main(worker_threads = 2)]
@@ -45,7 +46,7 @@ async fn import_once(db: Db) -> anyhow::Result<()> {
     }
 }
 
-/// Keeps the heartbeat and imports the masters when a week has passed.
+/// Keeps the heartbeat and imports the masters when they are due.
 async fn run(db: Db) -> anyhow::Result<()> {
     tracing::info!("Worker started");
     let shutdown = runtime::shutdown_signal();
@@ -74,12 +75,37 @@ async fn run(db: Db) -> anyhow::Result<()> {
             schedule.finished(task.await.unwrap_or(false), Instant::now());
         }
         if import.is_none() && schedule.may_check(Instant::now()) {
-            match db.masters_imported_this_week().await {
-                Ok(true) => schedule.checked(Instant::now()),
-                Ok(false) => import = Some(tokio::spawn(import_task(db.clone()))),
+            match db.last_masters_import().await {
+                Ok(last) => {
+                    if is_due(due(last, SystemTime::now())).await {
+                        import = Some(tokio::spawn(import_task(db.clone())));
+                    } else {
+                        schedule.checked(Instant::now());
+                    }
+                }
                 // Asked again at the next tick: at a first deploy the api may still be migrating.
                 Err(error) => tracing::warn!(%error, "Reading the last import failed"),
             }
+        }
+    }
+}
+
+/// Asks about the dump only when the age of the last import leaves it open.
+async fn is_due(due: Due) -> bool {
+    let after = match due {
+        Due::Now => return true,
+        Due::NotYet => return false,
+        Due::IfDumpChangedAfter(time) => time,
+    };
+    let modified = async {
+        let client = PoliteClient::new(PAUSE)?;
+        client.last_modified(&Sources::public().dump).await
+    };
+    match modified.await {
+        Ok(modified) => modified > after,
+        Err(error) => {
+            tracing::warn!(error = %format!("{error:#}"), "Asking about the dump failed");
+            false
         }
     }
 }

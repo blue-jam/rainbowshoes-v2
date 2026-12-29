@@ -1,14 +1,17 @@
-//! `import_masters` against stand-in Wikidata and Wikipedia servers and a real PostgreSQL
+//! `import_masters` against stand-in Wikidata and dump servers and a real PostgreSQL
 //! (`docker compose up -d postgres`, DATABASE_URL). Every name here is invented.
 
+use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::body::{Body, Bytes};
 use axum::extract::{Form, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use rainbowshoes_app::db::Db;
 use rainbowshoes_app::import::{ImportOutcome, Importer, import_masters};
 use rainbowshoes_app::masters::fetch::Sources;
@@ -24,7 +27,13 @@ struct World {
     article: String,
     /// The Wikidata reading of the second character.
     reading: Option<String>,
-    wiki_fails: bool,
+    dump_missing: bool,
+    /// The dump ends before its closing tag.
+    dump_cut: bool,
+    /// The first connection of the dump drops halfway.
+    drops_once: bool,
+    /// The ranges the dump was asked for.
+    ranges: Vec<String>,
     /// How many requests are still answered with 429.
     busy: u32,
 }
@@ -80,16 +89,44 @@ async fn sparql(State(world): State<Shared>, Form(form): Form<Vec<(String, Strin
     Json(json!({ "results": { "bindings": rows } })).into_response()
 }
 
-async fn wiki(State(world): State<Shared>) -> Response {
-    let world = world.lock().unwrap();
-    if world.wiki_fails {
+/// The manga's article as a bzip2 dump, served as dumps.wikimedia.org does.
+async fn dump(State(world): State<Shared>, headers: HeaderMap) -> Response {
+    let mut world = world.lock().unwrap();
+    if world.dump_missing {
         return StatusCode::NOT_FOUND.into_response();
     }
-    Json(json!({ "query": { "pages": [{
-        "title": "星の漫画",
-        "revisions": [{ "slots": { "main": { "content": world.article } } }],
-    }] } }))
-    .into_response()
+    let end = if world.dump_cut { "" } else { "</mediawiki>" };
+    let xml = format!(
+        "<mediawiki><page><title>星の漫画</title><ns>0</ns><revision><text>{}</text>\
+         </revision></page>{end}",
+        world.article.replace('&', "&amp;").replace('<', "&lt;")
+    );
+    let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
+    encoder.write_all(xml.as_bytes()).unwrap();
+    let file = Bytes::from(encoder.finish().unwrap());
+
+    let range = headers
+        .get(header::RANGE)
+        .map(|value| value.to_str().unwrap().to_owned());
+    if let Some(range) = range {
+        let from: usize = range["bytes=".len()..range.len() - 1].parse().unwrap();
+        world.ranges.push(range);
+        return (StatusCode::PARTIAL_CONTENT, file.slice(from..)).into_response();
+    }
+    let etag = [(header::ETAG, "\"one\"")];
+    if std::mem::take(&mut world.drops_once) {
+        // Promises the whole file, sends half and breaks the connection.
+        let half: Result<Bytes, std::io::Error> = Ok(file.slice(..file.len() / 2));
+        // The wait lets the half leave before the connection breaks.
+        let broken = futures_util::stream::once(async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Err(std::io::Error::other("dropped"))
+        });
+        let body = Body::from_stream(futures_util::stream::iter([half]).chain(broken));
+        let length = [(header::CONTENT_LENGTH, file.len().to_string())];
+        return (etag, length, body).into_response();
+    }
+    (etag, file).into_response()
 }
 
 async fn serve() -> (Shared, Sources) {
@@ -101,14 +138,14 @@ async fn serve() -> (Shared, Sources) {
     }));
     let app = Router::new()
         .route("/sparql", post(sparql))
-        .route("/api", post(wiki))
+        .route("/dump", get(dump))
         .with_state(world.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let sources = Sources {
         sparql: format!("{base}/sparql"),
-        wiki_api: format!("{base}/api"),
+        dump: format!("{base}/dump"),
     };
     (world, sources)
 }
@@ -140,14 +177,15 @@ async fn row_counts(pool: &PgPool) -> Vec<String> {
 async fn a_first_import_writes_every_table(pool: PgPool) {
     let (_, sources) = serve().await;
     let db = Db::from_pool(pool.clone());
-    assert!(!db.masters_imported_this_week().await.unwrap());
+    assert!(db.last_masters_import().await.unwrap().is_none());
 
     assert!(matches!(
         run(&pool, &sources).await,
         ImportOutcome::Committed
     ));
 
-    assert!(db.masters_imported_this_week().await.unwrap());
+    let last = db.last_masters_import().await.unwrap().unwrap();
+    assert!(last.elapsed().unwrap() < Duration::from_secs(60));
     // One work: the anime is folded into the manga, and its title is a nickname.
     assert_eq!(
         strings(&pool, "SELECT wikidata_id FROM works").await,
@@ -233,12 +271,35 @@ async fn a_later_import_updates_rows_and_deletes_nothing(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_failed_fetch_writes_nothing(pool: PgPool) {
     let (world, sources) = serve().await;
-    world.lock().unwrap().wiki_fails = true;
+    world.lock().unwrap().dump_missing = true;
     assert!(matches!(
         run(&pool, &sources).await,
         ImportOutcome::FetchFailed
     ));
     assert_eq!(row_counts(&pool).await, ["0"; 7]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_dump_cut_short_writes_nothing(pool: PgPool) {
+    let (world, sources) = serve().await;
+    world.lock().unwrap().dump_cut = true;
+    assert!(matches!(
+        run(&pool, &sources).await,
+        ImportOutcome::FetchFailed
+    ));
+    assert_eq!(row_counts(&pool).await, ["0"; 7]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_dropped_dump_continues_where_it_stopped(pool: PgPool) {
+    let (world, sources) = serve().await;
+    world.lock().unwrap().drops_once = true;
+    assert!(matches!(
+        run(&pool, &sources).await,
+        ImportOutcome::Committed
+    ));
+    assert_eq!(world.lock().unwrap().ranges.len(), 1);
+    assert_eq!(row_counts(&pool).await, ["1", "2", "3", "1", "3", "1", "2"]);
 }
 
 #[sqlx::test(migrations = "../../migrations")]

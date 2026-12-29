@@ -9,7 +9,7 @@ use super::{MAX_NAME_CHARS, clean_text, name_key};
 /// The longest text taken for a name. Longer terms are sentences.
 const MAX_TERM_CHARS: usize = 40;
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Character {
     pub name: String,
     pub reading: Option<String>,
@@ -18,14 +18,14 @@ pub struct Character {
     pub aliases: Vec<String>,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Group {
     pub name: String,
     /// `name_key` of each member.
     pub members: Vec<String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Article {
     pub characters: Vec<Character>,
     pub groups: Vec<Group>,
@@ -188,20 +188,23 @@ fn skips_terms(open: &[Heading]) -> bool {
     })
 }
 
-/// The title a `{{Main}}` argument points to, also when written as `[[title#section|label]]`.
-/// Text that can't be a title is dropped: a `|` in one would split a request's title list.
+/// The title a `{{Main}}` argument points to, also when written as `[[title#section|label]]`,
+/// spelled as the dump spells it. Text that can't be a title is dropped.
 fn page_title(argument: &str) -> Option<String> {
     let inner = argument.trim().trim_start_matches("[[");
-    let title = inner
-        .split(['|', '#', ']'])
-        .next()
-        .unwrap_or_default()
-        .trim();
-    let possible = !title.is_empty() && !title.contains(['[', '{', '}', '<', '>', '\n']);
-    possible.then(|| title.to_owned())
+    let written = inner.split(['|', '#', ']']).next().unwrap_or_default();
+    // As the wiki reads a link: underscores are spaces, and a first letter is upper case.
+    let spaced = written.replace('_', " ");
+    let mut title = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some(first) = title.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    let possible = !title.is_empty() && !title.contains(['[', '{', '}', '<', '>']);
+    possible.then_some(title)
 }
 
-fn is_character_page(title: &str) -> bool {
+/// Whether an article with this title lists a work's characters.
+pub fn is_character_page(title: &str) -> bool {
     contains_any(
         title,
         &["登場人物", "登場キャラ", "キャラクター一覧", "の人物"],

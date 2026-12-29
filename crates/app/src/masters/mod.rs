@@ -2,11 +2,11 @@
 //! the verified job in `import.rs` reaches it only through its adapters.
 
 pub mod assemble;
+pub mod dump;
 pub mod fetch;
 pub mod http;
 pub mod store;
 pub mod wikidata;
-pub mod wikipedia;
 pub mod wikitext;
 
 use rainbowshoes_domain::master::{MasterKey, Record};

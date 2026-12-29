@@ -1,7 +1,7 @@
 //! The master tables in PostgreSQL.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, ensure};
 use rainbowshoes_domain::master::{Change, MasterKey};
@@ -20,14 +20,13 @@ pub struct Loaded {
     pub groups: Vec<MasterKey>,
 }
 
-/// Whether an import committed within the last week. Every import refreshes the works it lists.
-pub async fn imported_this_week(pool: &PgPool) -> sqlx::Result<bool> {
-    sqlx::query_scalar!(
-        r#"SELECT COALESCE(max(updated_at) > now() - interval '7 days', false) AS "recent!"
-           FROM works"#
-    )
-    .fetch_one(pool)
-    .await
+/// When an import last committed. Every import refreshes the works it lists.
+pub async fn last_import(pool: &PgPool) -> sqlx::Result<Option<SystemTime>> {
+    let seconds =
+        sqlx::query_scalar!(r#"SELECT EXTRACT(EPOCH FROM max(updated_at))::float8 FROM works"#)
+            .fetch_one(pool)
+            .await?;
+    Ok(seconds.map(|at| SystemTime::UNIX_EPOCH + Duration::from_secs_f64(at.max(0.0))))
 }
 
 pub async fn begin(pool: &PgPool) -> sqlx::Result<Loaded> {
