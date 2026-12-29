@@ -1,5 +1,9 @@
 //! Needs a PostgreSQL at DATABASE_URL (`docker compose up -d postgres`).
 
+// The trust gate verifies every test target of a crate that has `pdd_spot` tests.
+#[allow(unused_imports)]
+use vstd::prelude::*;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use rainbowshoes_app::db::Db;

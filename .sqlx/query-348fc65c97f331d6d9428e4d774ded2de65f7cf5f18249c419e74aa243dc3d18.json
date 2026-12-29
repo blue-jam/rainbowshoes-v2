@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT title_ids, title, next_page FROM site_works\n         WHERE site = $1\n           AND (next_page > 1 OR cycle_started_at IS NULL\n                OR cycle_started_at <= now() - make_interval(secs => $2))\n         ORDER BY next_page > 1 DESC, cycle_started_at NULLS FIRST, title_ids\n         LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "title_ids",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "site_works",
+            "name": "title_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "site_works",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "next_page",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "site_works",
+            "name": "next_page"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "348fc65c97f331d6d9428e4d774ded2de65f7cf5f18249c419e74aa243dc3d18"
+}

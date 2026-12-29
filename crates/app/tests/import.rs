@@ -1,6 +1,10 @@
 //! `import_masters` against stand-in Wikidata and dump servers and a real PostgreSQL
 //! (`docker compose up -d postgres`, DATABASE_URL). Every name here is invented.
 
+// The trust gate verifies every test target of a crate that has `pdd_spot` tests.
+#[allow(unused_imports)]
+use vstd::prelude::*;
+
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

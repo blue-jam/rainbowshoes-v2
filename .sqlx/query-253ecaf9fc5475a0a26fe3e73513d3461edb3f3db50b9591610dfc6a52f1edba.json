@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO products (name, work_id)\n         VALUES ($1, (SELECT id FROM works WHERE wikidata_id = $2))\n         RETURNING id::text",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "253ecaf9fc5475a0a26fe3e73513d3461edb3f3db50b9591610dfc6a52f1edba"
+}

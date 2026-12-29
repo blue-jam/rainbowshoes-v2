@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE site_works SET next_page = $3 WHERE site = $1 AND title_ids = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "52c830aeceefa48fbc7b6cd3df66e8d800d7ee5418229c3f2d767dd5bfcc5f4c"
+}

@@ -14,6 +14,9 @@ pub struct WorkerConfig {
     /// Where to read the Wikipedia dump from instead of dumps.wikimedia.org, to try an import
     /// against a saved copy.
     pub dump_url: Option<String>,
+    /// Whether to crawl AMNIBUS. Off unless `CRAWL_AMNIBUS` is `on`, so that a development
+    /// worker doesn't ask a real shop.
+    pub crawl_amnibus: bool,
 }
 
 impl ApiConfig {
@@ -41,6 +44,11 @@ impl WorkerConfig {
         Ok(Self {
             database_url: required(&lookup, "DATABASE_URL")?,
             dump_url: lookup("MASTERS_DUMP_URL").filter(|url| !url.is_empty()),
+            crawl_amnibus: match lookup("CRAWL_AMNIBUS").as_deref() {
+                None | Some("" | "off") => false,
+                Some("on") => true,
+                Some(other) => anyhow::bail!("CRAWL_AMNIBUS is on or off, not {other}"),
+            },
         })
     }
 }
@@ -78,6 +86,18 @@ mod tests {
             ("MASTERS_DUMP_URL", "http://d"),
         ];
         assert_eq!(worker(&elsewhere).as_deref(), Some("http://d"));
+    }
+
+    #[test]
+    fn the_shop_is_crawled_only_when_said() {
+        let worker = |value| {
+            let vars = [("DATABASE_URL", "postgres://x"), ("CRAWL_AMNIBUS", value)];
+            WorkerConfig::from_lookup(lookup(&vars)).map(|config| config.crawl_amnibus)
+        };
+        assert!(worker("on").unwrap());
+        assert!(!worker("off").unwrap());
+        assert!(!worker("").unwrap());
+        assert!(worker("yes").is_err());
     }
 
     #[test]

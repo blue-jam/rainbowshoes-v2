@@ -44,6 +44,8 @@ services:
     mem_limit: 2g
     environment:
       DATABASE_URL: *database-url
+      # Crawls AMNIBUS (plans/m2-crawler.md). `worker resume-crawl` restarts it after a refusal.
+      CRAWL_AMNIBUS: "on"
     depends_on:
       postgres:
         condition: service_healthy

@@ -1,5 +1,9 @@
 //! How `worker` exits. The import itself is tested in tests/import.rs.
 
+// The trust gate verifies every test target of a crate that has `pdd_spot` tests.
+#[allow(unused_imports)]
+use vstd::prelude::*;
+
 use std::process::Command;
 
 fn worker(arguments: &[&str]) -> bool {

@@ -57,6 +57,18 @@ curl -i https://rainbowshoes.moe/api/readyz  # 200(503 ならデータベース�
 
 Coolify の画面で、5つのサービスがすべて healthy であることも確認します。
 
+## クロール
+
+本番の worker は AMNIBUS を巡回します(`CRAWL_AMNIBUS=on`)。新着の一覧は1時間ごと、作品ごとの一覧は1作品を1日1回まで、取得の間隔は30秒以上、1日 1,000 回までです。
+
+サイトが 403、429、確認画面を返すと巡回を止め、エラーログに `Stopping the crawl of the shop` を出します。理由を確かめてから、worker コンテナで次を実行して再開します。
+
+```bash
+worker resume-crawl
+```
+
+理由と実行の記録は、テーブル `crawl_sites` の `stopped_reason` と `crawl_runs` にあります。
+
 ## 更新と切り戻し
 
 - 更新: CI の成功後に、Coolify で **Deploy** を押す。

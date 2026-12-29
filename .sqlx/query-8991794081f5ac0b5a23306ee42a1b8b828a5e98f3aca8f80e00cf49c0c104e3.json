@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT wikidata_id AS \"id!\", name AS \"name!\" FROM works\n           UNION ALL\n           SELECT w.wikidata_id, n.name FROM work_nicknames n JOIN works w ON w.id = n.work_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "8991794081f5ac0b5a23306ee42a1b8b828a5e98f3aca8f80e00cf49c0c104e3"
+}

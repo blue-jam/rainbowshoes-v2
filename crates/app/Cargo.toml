@@ -12,6 +12,7 @@ anyhow.workspace = true
 axum.workspace = true
 bytes.workspace = true
 bzip2.workspace = true
+html5gum = "0.9"
 httpdate.workspace = true
 quick-xml.workspace = true
 rainbowshoes-domain = { path = "../domain" }
