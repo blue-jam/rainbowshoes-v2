@@ -2,12 +2,16 @@ use std::time::Duration;
 
 use anyhow::{bail, ensure};
 use rainbowshoes_app::config::WorkerConfig;
+use rainbowshoes_app::crawl::{CrawlOutcome, Crawler, Shop, run_crawl};
 use rainbowshoes_app::db::{Db, ping};
 use rainbowshoes_app::import::{ImportOutcome, Importer, run_import};
 use rainbowshoes_app::masters::fetch::Sources;
 use rainbowshoes_app::masters::http::PoliteClient;
 use rainbowshoes_app::runtime;
 use rainbowshoes_app::schedule::{Schedule, due, is_due};
+use rainbowshoes_app::shops::Target;
+use rainbowshoes_app::shops::amnibus::SITE;
+use rainbowshoes_app::shops::client::DAILY_LIMIT;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -15,6 +19,9 @@ use tokio::time::Instant;
 const HEARTBEAT: &str = "/tmp/worker-heartbeat";
 /// The rest after each query; heavy ones get five of these.
 const PAUSE: Duration = Duration::from_secs(1);
+/// How often the crawler looks for a page that is due. The pace of the requests is the
+/// client's to keep (shops/client.rs).
+const CRAWL_TICK: Duration = Duration::from_secs(5);
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
@@ -29,9 +36,11 @@ async fn main() -> anyhow::Result<()> {
         sources.dump = dump;
     }
     match arguments[..] {
-        [] => run(db, sources).await,
+        [] => run(db, sources, config.crawl_amnibus).await,
         ["import-masters"] => import_once(db, sources).await,
-        _ => bail!("usage: worker [import-masters]"),
+        ["crawl-arrivals"] => crawl_once(db).await,
+        ["resume-crawl"] => resume_crawl(db).await,
+        _ => bail!("usage: worker [import-masters | crawl-arrivals | resume-crawl]"),
     }
 }
 
@@ -51,8 +60,59 @@ async fn import_once(db: Db, sources: Sources) -> anyhow::Result<()> {
     }
 }
 
-/// Keeps the heartbeat and imports the masters when they are due.
-async fn run(db: Db, sources: Sources) -> anyhow::Result<()> {
+/// `worker crawl-arrivals`: reads AMNIBUS's new arrivals at once, exiting with an error unless
+/// they were saved. The pace and the daily limit are kept as in the loop.
+async fn crawl_once(db: Db) -> anyhow::Result<()> {
+    db.migrate().await?;
+    let mut crawler = Crawler::new(db, Shop::amnibus())?;
+    tokio::select! {
+        () = runtime::shutdown_signal() => bail!("the crawl was interrupted"),
+        outcome = run_crawl(&mut crawler, Target::NewArrivals) => {
+            ensure!(
+                matches!(outcome?, CrawlOutcome::Committed),
+                "the crawl saved nothing; see the log above"
+            );
+            Ok(())
+        }
+    }
+}
+
+/// `worker resume-crawl`: after a person has looked at why the shop refused.
+async fn resume_crawl(db: Db) -> anyhow::Result<()> {
+    db.migrate().await?;
+    tracing::info!(site = SITE, "Resuming the crawl");
+    let resumed = db.resume_crawl(SITE).await?;
+    tracing::info!(site = SITE, resumed, "Resuming the crawl committed");
+    Ok(())
+}
+
+/// Reads one page after another, as they become due.
+async fn crawl_loop(db: Db) {
+    let mut crawler = match Crawler::new(db.clone(), Shop::amnibus()) {
+        Ok(crawler) => crawler,
+        Err(error) => {
+            tracing::error!(error = %format!("{error:#}"), "Setting up the crawl failed");
+            return;
+        }
+    };
+    let mut interval = tokio::time::interval(CRAWL_TICK);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        let run = async {
+            match db.next_crawl(SITE, DAILY_LIMIT).await? {
+                Some(target) => run_crawl(&mut crawler, target).await.map(drop),
+                None => Ok(()),
+            }
+        };
+        if let Err(error) = run.await {
+            tracing::warn!(error = %format!("{error:#}"), "The crawl didn't start");
+        }
+    }
+}
+
+/// Keeps the heartbeat, imports the masters when they are due and crawls the shop.
+async fn run(db: Db, sources: Sources, crawl_amnibus: bool) -> anyhow::Result<()> {
     tracing::info!("Worker started");
     let shutdown = runtime::shutdown_signal();
     tokio::pin!(shutdown);
@@ -60,11 +120,16 @@ async fn run(db: Db, sources: Sources) -> anyhow::Result<()> {
     let mut schedule = Schedule::default();
     let client = PoliteClient::new(PAUSE)?;
     let mut import: Option<JoinHandle<Option<bool>>> = None;
+    tracing::info!(crawl_amnibus, "Crawling is configured");
+    let crawl = crawl_amnibus.then(|| tokio::spawn(crawl_loop(db.clone())));
     loop {
         tokio::select! {
             () = &mut shutdown => {
                 // Aborting drops the import's transaction, which rolls it back.
                 if let Some(task) = import {
+                    task.abort();
+                }
+                if let Some(task) = crawl {
                     task.abort();
                 }
                 return Ok(());
@@ -89,7 +154,8 @@ async fn run(db: Db, sources: Sources) -> anyhow::Result<()> {
                 Ok(history) => {
                     let asked = is_due(due(&history), &client, &sources.dump);
                     let is_due = tokio::select! {
-                        // Nothing is running that would need aborting.
+                        // No import is running that would need aborting, and the runtime
+                        // drops the crawl.
                         () = &mut shutdown => return Ok(()),
                         is_due = asked => is_due,
                     };

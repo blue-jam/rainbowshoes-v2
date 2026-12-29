@@ -2,17 +2,17 @@
 
 // The planned signatures take `&Vec`, as the rest of the verified code does.
 #![allow(clippy::ptr_arg)]
-// Planning stubs don't read their arguments or call what they will. Remove when implementing.
-#![allow(unused_variables, unused_imports)]
 
 use vstd::prelude::*;
 
+// Only specs and tests name `Change` and `MasterKey`, and `cargo build` erases those.
+#[allow(unused_imports)]
 use crate::master::{Change, MasterKey, Record};
 #[cfg(verus_only)]
 use crate::master::{changes_follow_the_import_rules, is_writable, texts};
 #[cfg(verus_only)]
 use crate::sale_status::the_first_sign_in_priority_order_decides;
-use crate::sale_status::{SaleSignals, SaleStatus};
+use crate::sale_status::{SaleSignals, SaleStatus, determine_status};
 
 verus! {
 
@@ -140,37 +140,156 @@ pub open spec fn is_the_amnibus_scope_alone(scopes: Seq<String>) -> bool {
     texts(scopes) == amnibus_scopes()
 }
 
-// TRUSTED: planning stub; proven after the plan is approved.
-#[verifier::external_body]
 pub fn status_of_sign(sign: &SiteSign) -> (status: SaleStatus)
     ensures
         the_site_sign_decides_the_status(*sign, status),
 {
-    unimplemented!()
+    let signals = match sign {
+        SiteSign::Code { code, discontinued } => {
+            let code = code.as_str();
+            SaleSignals {
+                on_sale: code == "IN_STOCK",
+                accepting_reservations: code == "PRE_ORDER",
+                coming_soon: code == "PRE_RESERVATION",
+                out_of_stock: code == "SOLD_OUT",
+                reservations_closed: code == "RESERVATION_CLOSED",
+                end_of_sale: *discontinued,
+            }
+        },
+        SiteSign::Label { label } => {
+            let label = label.as_str();
+            SaleSignals {
+                on_sale: label == "在庫あり" || label == "残りわずか",
+                accepting_reservations: label == "予約受付中" || label == "二次受注中" || label
+                    == "数量限定",
+                coming_soon: label == "まもなく予約開始" || label == "まもなく販売開始",
+                out_of_stock: label == "在庫切れ",
+                reservations_closed: label == "予約終了",
+                end_of_sale: false,
+            }
+        },
+    };
+    determine_status(signals)
 }
 
-// TRUSTED: planning stub; proven after the plan is approved.
-#[verifier::external_body]
+/// One of the non-empty labels is this name.
+spec fn some_label_is(labels: Seq<String>, name: Seq<char>) -> bool {
+    exists|l: int| 0 <= l < labels.len() && (#[trigger] labels[l])@ == name && labels[l]@.len() > 0
+}
+
+fn is_among_the_labels(labels: &Vec<String>, name: &String) -> (found: bool)
+    ensures
+        found == some_label_is(labels@, name@),
+{
+    if name.as_str().is_empty() {
+        return false;
+    }
+    let mut l: usize = 0;
+    while l < labels.len()
+        invariant
+            l <= labels.len(),
+            name@.len() > 0,
+            forall|k: int| 0 <= k < l ==> (#[trigger] labels@[k])@ != name@,
+        decreases labels.len() - l,
+    {
+        if labels[l] == *name {
+            return true;
+        }
+        l += 1;
+    }
+    false
+}
+
+/// The labels name a work exactly when one of its records has a name among them.
+proof fn lemma_a_record_names_its_work(labels: Seq<String>, names: Seq<Record>, n: int)
+    requires
+        0 <= n < names.len(),
+        some_label_is(labels, names[n].name@),
+    ensures
+        a_label_names_the_work(labels, names, names[n].key.id@),
+{
+    let l = choose|l: int|
+        0 <= l < labels.len() && (#[trigger] labels[l])@ == names[n].name@ && labels[l]@.len() > 0;
+    assert(names[n].key.id@ == names[n].key.id@ && labels[l]@ == names[n].name@);
+}
+
 pub fn choose_work(labels: &Vec<String>, names: &Vec<Record>) -> (chosen: Option<String>)
     ensures
         the_only_matching_work_is_chosen(labels@, names@, chosen),
 {
-    unimplemented!()
+    // The position of the first record the labels name.
+    let mut first: Option<usize> = None;
+    let mut n: usize = 0;
+    while n < names.len()
+        invariant
+            n <= names.len(),
+            match first {
+                Some(f) => {
+                    &&& f < n
+                    &&& some_label_is(labels@, names@[f as int].name@)
+                    &&& forall|k: int|
+                        0 <= k < n && some_label_is(labels@, (#[trigger] names@[k]).name@)
+                            ==> names@[k].key.id@ == names@[f as int].key.id@
+                },
+                None => forall|k: int|
+                    0 <= k < n ==> !some_label_is(labels@, (#[trigger] names@[k]).name@),
+            },
+        decreases names.len() - n,
+    {
+        if is_among_the_labels(labels, &names[n].name) {
+            match first {
+                None => {
+                    first = Some(n);
+                },
+                Some(f) => {
+                    if names[n].key.id != names[f].key.id {
+                        proof {
+                            lemma_a_record_names_its_work(labels@, names@, f as int);
+                            lemma_a_record_names_its_work(labels@, names@, n as int);
+                        }
+                        return None;
+                    }
+                },
+            }
+        }
+        n += 1;
+    }
+    // Every record the labels name is one of the positions the loop saw.
+    assert forall|id: Seq<char>| #[trigger] a_label_names_the_work(labels@, names@, id) implies first
+        is Some && id == names@[first->0 as int].key.id@ by {
+        let (k, l) = choose|k: int, l: int|
+            #![trigger names@[k], labels@[l]]
+            0 <= k < names@.len() && 0 <= l < labels@.len() && names@[k].key.id@ == id
+                && labels@[l]@ == names@[k].name@ && labels@[l]@.len() > 0;
+        assert(some_label_is(labels@, names@[k].name@));
+    }
+    match first {
+        Some(f) => {
+            proof {
+                lemma_a_record_names_its_work(labels@, names@, f as int);
+            }
+            Some(names[f].key.id.clone())
+        },
+        None => None,
+    }
 }
 
-// TRUSTED: planning stub; proven after the plan is approved.
-#[verifier::external_body]
 pub fn amnibus_scope() -> (scopes: Vec<String>)
     ensures
         is_the_amnibus_scope_alone(scopes@),
 {
-    unimplemented!()
+    let scopes = vec!["amnibus".to_owned()];
+    assert(texts(scopes@) =~= amnibus_scopes());
+    scopes
 }
 
 } // verus!
 
 #[cfg(test)]
 mod spots {
+    // Some values are read only by the proofs, which `cargo test` erases.
+    #![allow(unused_variables)]
+
     use super::*;
     use vstd::pervasive::runtime_assert;
     #[allow(unused_imports)] // `verus!` needs the prelude only under the verifier

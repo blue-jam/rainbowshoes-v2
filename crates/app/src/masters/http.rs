@@ -9,7 +9,7 @@ use reqwest::header::{ACCEPT, ETAG, IF_RANGE, LAST_MODIFIED, RANGE, RETRY_AFTER}
 use reqwest::{Client, Response, StatusCode};
 use serde_json::Value;
 
-const USER_AGENT: &str = concat!(
+pub(crate) const USER_AGENT: &str = concat!(
     "rainbowshoes/",
     env!("CARGO_PKG_VERSION"),
     " (https://github.com/blue-jam/rainbowshoes-v2)"

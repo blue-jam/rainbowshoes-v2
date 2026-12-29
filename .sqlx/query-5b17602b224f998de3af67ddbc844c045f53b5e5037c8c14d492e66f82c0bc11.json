@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE crawl_sites SET stopped_at = now(), stopped_reason = $2 WHERE site = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5b17602b224f998de3af67ddbc844c045f53b5e5037c8c14d492e66f82c0bc11"
+}

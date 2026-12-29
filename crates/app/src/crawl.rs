@@ -2,20 +2,25 @@
 
 // The planned signature of `save_page` takes `&Vec`.
 #![allow(clippy::ptr_arg)]
-// Planning stubs don't read their arguments or call what they will. Remove when implementing.
-#![allow(unused_variables, unused_imports)]
 
+use anyhow::Context;
 use vstd::prelude::*;
 
+use crate::db::Db;
+use crate::shops::amnibus::{self, SITE};
+use crate::shops::client::{DAILY_LIMIT, INTERVAL, ShopClient};
+use crate::shops::{Listing, Target, store};
+// Only the specs and tests name `SiteSign`, and `cargo build` erases those.
+#[allow(unused_imports)]
 use rainbowshoes_domain::crawl::{Listed, SiteSign, amnibus_scope, choose_work, status_of_sign};
 #[cfg(verus_only)]
 use rainbowshoes_domain::crawl::{
-    offers_follow_the_ingest_rules, records_of, some_item_is_writable,
+    amnibus_scopes, offers_follow_the_ingest_rules, records_of, some_item_is_writable,
     the_only_matching_work_is_chosen, the_site_sign_decides_the_status,
 };
-#[cfg(verus_only)]
-use rainbowshoes_domain::master::no_two_rows_share_a_key;
 use rainbowshoes_domain::master::{Change, MasterKey, Record, plan_changes};
+#[cfg(verus_only)]
+use rainbowshoes_domain::master::{is_writable, no_two_rows_share_a_key};
 use rainbowshoes_domain::sale_status::SaleStatus;
 
 verus! {
@@ -42,17 +47,28 @@ pub enum CrawlOutcome {
 /// The job's only door to the outside world: the shop and the database.
 // TRUSTED: opaque to Verus. Only the adapters below can touch what it holds.
 #[verifier::external_body]
-pub struct Crawler {}
+pub struct Crawler {
+    db: Db,
+    client: ShopClient,
+    /// The listing that the next crawl reads.
+    target: Target,
+    /// How many products the last page read held, and on all its pages.
+    read: Option<(usize, Option<u32>)>,
+}
 
 /// One fetched page and everything read from it, prices and addresses included.
 // TRUSTED: opaque to Verus; only the adapters below read it.
 #[verifier::external_body]
-pub struct Page {}
+pub struct Page {
+    listing: Listing,
+}
 
 /// An open database transaction, the offers and the work names it saw.
 // TRUSTED: opaque to Verus; only the adapters below read it.
 #[verifier::external_body]
-pub struct Snapshot {}
+pub struct Snapshot {
+    loaded: store::Loaded,
+}
 
 impl Crawler {
     /// The outside steps run so far, in order.
@@ -212,64 +228,99 @@ pub open spec fn are_the_work_names_of(names: Seq<Record>, snapshot: Snapshot) -
     names == snapshot.work_names()
 }
 
-// TRUSTED: planning stub. To be: returns a page only when robots.txt allows the address, the host
-// rested at least 30 seconds (longer if robots.txt asks), the response arrived and every entry of
-// its product list was read. A missing or unreadable list, or one unreadable entry, gives None; a
-// well-formed empty list gives a page with no items.
+// TRUSTED: returns a page only when robots.txt allows the address, the shop rested at least the
+// crawler's interval (30 seconds in the worker, longer if robots.txt asks), the response arrived
+// and every entry of its product list was read. A missing or unreadable list, or one unreadable
+// entry, gives None; a well-formed empty list gives a page with no items (shops/client.rs,
+// shops/amnibus.rs). The `ensures` states none of this. Tested against a stand-in shop in
+// tests/crawl.rs.
 #[verifier::external_body]
 pub async fn fetch_page(crawler: &mut Crawler) -> (page: Option<Page>)
     ensures
         the_page_fetch_was_recorded(old(crawler).steps(), final(crawler).steps(), page),
 {
-    unimplemented!()
+    crawler.read = None;
+    match read_listing(&mut crawler.client, &crawler.target).await {
+        Ok(listing) => {
+            crawler.read = Some((listing.items.len(), listing.total));
+            tracing::info!(site = SITE, items = listing.items.len(), "Read a listing");
+            // The new arrivals are never empty while the page is read right.
+            if listing.items.is_empty() && crawler.target == Target::NewArrivals {
+                tracing::error!(site = SITE, "The new arrivals hold no product");
+            }
+            Some(Page { listing })
+        }
+        Err(error) => {
+            tracing::error!(site = SITE, error = %format!("{error:#}"), "Reading a listing failed");
+            None
+        }
+    }
 }
 
-// TRUSTED: planning stub. To be: copies the products read from the page, in order, each keyed by
-// the scope "amnibus" and the site's product ID. Work labels are normalized as M1 normalizes work
-// names (masters/mod.rs).
+// TRUSTED: copies the products read from the page, in order, each keyed by the scope "amnibus" and
+// the site's product ID. Work labels are normalized as M1 normalizes work names (shops/amnibus.rs).
+// Tested in tests/crawl.rs.
 #[verifier::external_body]
 pub fn listed_items(page: &Page) -> (items: Vec<Listed>)
     ensures
         are_the_items_of(items@, *page),
 {
-    unimplemented!()
+    page.listing
+        .items
+        .iter()
+        .map(|item| Listed {
+            record: Record {
+                key: MasterKey { scope: SITE.to_owned(), id: item.id.clone() },
+                name: item.name.clone(),
+            },
+            sign: item.sign.clone(),
+            labels: item.labels.clone(),
+        })
+        .collect()
 }
 
-// TRUSTED: planning stub. To be: opens one transaction and reads the site's offers and the work
-// names; a unique constraint on (site, site's product ID) keeps the offers' keys apart. The URL is
-// made from that ID.
+// TRUSTED: opens one transaction, locks out other saves and reads the site's offers and the work
+// names (shops/store.rs); a unique constraint on (site, site's product ID) keeps the offers' keys
+// apart. Tested on PostgreSQL in tests/crawl.rs.
 #[verifier::external_body]
 pub async fn begin_crawl(crawler: &mut Crawler) -> (snapshot: Option<Snapshot>)
     ensures
         the_page_load_was_recorded(old(crawler).steps(), final(crawler).steps(), snapshot is Some),
         the_offers_have_distinct_keys(snapshot),
 {
-    unimplemented!()
+    match store::begin(crawler.db.pool(), SITE).await {
+        Ok(loaded) => Some(Snapshot { loaded }),
+        Err(error) => {
+            tracing::error!(site = SITE, %error, "Loading the current offers failed");
+            None
+        }
+    }
 }
 
-// TRUSTED: planning stub. To be: copies the snapshot's offer keys, with the scope "amnibus" and the
-// site's product ID, as the listed products have them.
+// TRUSTED: copies the snapshot's offer keys, with the scope "amnibus" and the site's product ID,
+// as the listed products have them; tested on PostgreSQL in tests/crawl.rs.
 #[verifier::external_body]
 pub fn offer_keys(snapshot: &Snapshot) -> (keys: Vec<MasterKey>)
     ensures
         are_the_offers_of(keys@, *snapshot),
 {
-    unimplemented!()
+    snapshot.loaded.offers.clone()
 }
 
-// TRUSTED: planning stub. To be: copies the snapshot's work names.
+// TRUSTED: copies the snapshot's work names; tested on PostgreSQL in tests/crawl.rs.
 #[verifier::external_body]
 pub fn work_names(snapshot: &Snapshot) -> (names: Vec<Record>)
     ensures
         are_the_work_names_of(names@, *snapshot),
 {
-    unimplemented!()
+    snapshot.loaded.names.clone()
 }
 
-// TRUSTED: planning stub. To be: writes the changes with their statuses, works, prices and
-// addresses in the snapshot's transaction, keeps the first-registered time, keeps a known work when the new one is empty,
-// deletes nothing, logs how many statuses are unknown (also when zero), and returns true only after
-// the commit was confirmed; false after a lost answer to COMMIT leaves the outcome unknown.
+// TRUSTED: writes the changes with their statuses, works, prices and addresses in the snapshot's
+// transaction, keeps the first-registered time, keeps a known work or price when the new one is
+// empty, deletes nothing, logs how many statuses are unknown (also when zero), and returns true
+// only after the commit was confirmed; false after a lost answer to COMMIT leaves the outcome
+// unknown (shops/store.rs). Tested on PostgreSQL in tests/crawl.rs.
 #[verifier::external_body]
 pub async fn save_page(
     crawler: &mut Crawler,
@@ -284,12 +335,95 @@ pub async fn save_page(
     ensures
         the_page_save_was_recorded(old(crawler).steps(), final(crawler).steps(), committed),
 {
-    unimplemented!()
+    // The transaction has the connection; the crawler only records the step.
+    let _ = crawler;
+    match store::save(snapshot.loaded, SITE, &page.listing, changes, statuses, works).await {
+        Ok(()) => {
+            tracing::info!(site = SITE, "Crawl committed");
+            true
+        }
+        Err(error) => {
+            tracing::error!(site = SITE, error = %format!("{error:#}"), "Crawl commit failed");
+            false
+        }
+    }
+}
+
+/// The records of the listed products, in order.
+fn item_records(items: &Vec<Listed>) -> (records: Vec<Record>)
+    ensures
+        records@ == records_of(items@),
+{
+    let mut records: Vec<Record> = Vec::new();
+    let mut i: usize = 0;
+    while i < items.len()
+        invariant
+            i <= items.len(),
+            records@ =~= records_of(items@).take(i as int),
+        decreases items.len() - i,
+    {
+        let record = &items[i].record;
+        records.push(
+            Record {
+                key: MasterKey { scope: record.key.scope.clone(), id: record.key.id.clone() },
+                name: record.name.clone(),
+            },
+        );
+        i += 1;
+    }
+    records
+}
+
+/// The status of each listed product.
+fn item_statuses(items: &Vec<Listed>) -> (statuses: Vec<SaleStatus>)
+    ensures
+        statuses_follow_the_site_signs(items@, statuses@),
+{
+    let mut statuses: Vec<SaleStatus> = Vec::new();
+    let mut i: usize = 0;
+    while i < items.len()
+        invariant
+            i <= items.len(),
+            statuses@.len() == i,
+            forall|k: int|
+                0 <= k < i ==> the_site_sign_decides_the_status(
+                    (#[trigger] items@[k]).sign,
+                    statuses@[k],
+                ),
+        decreases items.len() - i,
+    {
+        statuses.push(status_of_sign(&items[i].sign));
+        i += 1;
+    }
+    statuses
+}
+
+/// The work of each listed product.
+fn item_works(items: &Vec<Listed>, names: &Vec<Record>) -> (works: Vec<Option<String>>)
+    ensures
+        works_follow_the_matching_rule(items@, names@, works@),
+{
+    let mut works: Vec<Option<String>> = Vec::new();
+    let mut i: usize = 0;
+    while i < items.len()
+        invariant
+            i <= items.len(),
+            works@.len() == i,
+            forall|k: int|
+                0 <= k < i ==> the_only_matching_work_is_chosen(
+                    (#[trigger] items@[k]).labels@,
+                    names@,
+                    works@[k],
+                ),
+        decreases items.len() - i,
+    {
+        works.push(choose_work(&items[i].labels, names));
+        i += 1;
+    }
+    works
 }
 
 /// The crawl of one page.
-// TRUSTED: planning stub; proven after the plan is approved.
-#[verifier::external_body]
 pub async fn crawl_page(crawler: &mut Crawler) -> (outcome: CrawlOutcome)
     ensures
         the_crawl_outcome_reports_the_steps_that_ran(
@@ -298,10 +432,191 @@ pub async fn crawl_page(crawler: &mut Crawler) -> (outcome: CrawlOutcome)
             final(crawler).steps(),
         ),
 {
-    unimplemented!()
+    let ghost before = crawler.steps();
+    let page = match fetch_page(crawler).await {
+        Some(page) => page,
+        None => {
+            proof {
+                let ran = seq![CrawlStep::Fetched(None)];
+                assert(crawler.steps() =~= before + ran);
+            }
+            return CrawlOutcome::FetchFailed;
+        },
+    };
+    let items = listed_items(&page);
+    if items.is_empty() {
+        proof {
+            assert(items@ =~= Seq::<Listed>::empty());
+            let ran = seq![CrawlStep::Fetched(Some(Seq::<Listed>::empty()))];
+            assert(crawler.steps() =~= before + ran);
+        }
+        return CrawlOutcome::NoItems;
+    }
+    let snapshot = match begin_crawl(crawler).await {
+        Some(snapshot) => snapshot,
+        None => {
+            proof {
+                let ran = seq![CrawlStep::Fetched(Some(items@)), CrawlStep::Began(false)];
+                assert(crawler.steps() =~= before + ran);
+                assert(the_steps_of_the_outcome(CrawlOutcome::LoadFailed, ran));
+            }
+            return CrawlOutcome::LoadFailed;
+        },
+    };
+    let existing = offer_keys(&snapshot);
+    let records = item_records(&items);
+    let scopes = amnibus_scope();
+    let changes = plan_changes(&existing, &records, &scopes);
+    if changes.is_empty() {
+        proof {
+            assert forall|i: int| 0 <= i < items@.len() implies !is_writable(
+                (#[trigger] items@[i]).record,
+                amnibus_scopes(),
+            ) by {
+                assert(records@[i] == items@[i].record);
+            }
+            assert(!some_item_is_writable(items@));
+            let ran = seq![CrawlStep::Fetched(Some(items@)), CrawlStep::Began(true)];
+            assert(crawler.steps() =~= before + ran);
+            assert(the_steps_of_the_outcome(CrawlOutcome::NothingWritable, ran));
+        }
+        return CrawlOutcome::NothingWritable;
+    }
+    proof {
+        let first = changes@[0].item_index();
+        assert(is_writable(records@[first], amnibus_scopes()));
+        assert(items@[first].record == records@[first]);
+        assert(some_item_is_writable(items@));
+    }
+    let statuses = item_statuses(&items);
+    let names = work_names(&snapshot);
+    let works = item_works(&items, &names);
+    let committed = save_page(crawler, snapshot, &page, &changes, &statuses, &works).await;
+    proof {
+        let ran = seq![
+            CrawlStep::Fetched(Some(items@)),
+            CrawlStep::Began(true),
+            CrawlStep::Saved(committed),
+        ];
+        assert(crawler.steps() =~= before + ran);
+    }
+    if committed {
+        proof {
+            let ran = seq![
+                CrawlStep::Fetched(Some(items@)),
+                CrawlStep::Began(true),
+                CrawlStep::Saved(true),
+            ];
+            assert(the_steps_of_the_outcome(CrawlOutcome::Committed, ran));
+        }
+        CrawlOutcome::Committed
+    } else {
+        proof {
+            let ran = seq![
+                CrawlStep::Fetched(Some(items@)),
+                CrawlStep::Began(true),
+                CrawlStep::Saved(false),
+            ];
+            assert(the_steps_of_the_outcome(CrawlOutcome::SaveFailed, ran));
+        }
+        CrawlOutcome::SaveFailed
+    }
 }
 
 } // verus!
+
+/// The listing the target names, fetched and read.
+async fn read_listing(client: &mut ShopClient, target: &Target) -> anyhow::Result<Listing> {
+    let path = match target {
+        Target::NewArrivals => "/products/list".to_owned(),
+        Target::Work {
+            title_ids, page, ..
+        } => format!("/products/title/{title_ids}?page={page}"),
+    };
+    let body = client.page(&path).await?;
+    let listing = match target {
+        Target::NewArrivals => amnibus::new_arrivals(&body),
+        Target::Work { title, page, .. } => amnibus::work_page(&body, title, *page),
+    };
+    match listing {
+        Ok(listing) => Ok(listing),
+        Err(error) => {
+            client.check_challenge(&body).await?;
+            Err(error)
+        }
+    }
+}
+
+/// How a crawler reaches the shop: tests use a stand-in and a shorter interval.
+pub struct Shop {
+    pub base_url: String,
+    pub interval: std::time::Duration,
+    pub daily_limit: i32,
+}
+
+impl Shop {
+    pub fn amnibus() -> Self {
+        Self {
+            base_url: amnibus::BASE_URL.to_owned(),
+            interval: INTERVAL,
+            daily_limit: DAILY_LIMIT,
+        }
+    }
+}
+
+impl Crawler {
+    pub fn new(db: Db, shop: Shop) -> anyhow::Result<Self> {
+        let client = ShopClient::new(
+            db.pool().clone(),
+            SITE,
+            shop.base_url,
+            shop.interval,
+            shop.daily_limit,
+        )?;
+        Ok(Self {
+            db,
+            client,
+            target: Target::NewArrivals,
+            read: None,
+        })
+    }
+}
+
+/// One run: the crawl of the page `target` names, recorded in `crawl_runs` from before the request
+/// to its end. An error means that the start couldn't be recorded, and nothing was fetched.
+pub async fn run_crawl(crawler: &mut Crawler, target: Target) -> anyhow::Result<CrawlOutcome> {
+    tracing::info!(site = SITE, ?target, "Recording the start of a crawl");
+    let run = store::record_start(crawler.db.pool(), SITE, &target)
+        .await
+        .context("recording the start of the crawl failed")?;
+    tracing::info!(site = SITE, "Recording the start of the crawl committed");
+    crawler.target = target;
+    let outcome = crawl_page(crawler).await;
+    let (name, read) = match outcome {
+        CrawlOutcome::FetchFailed => ("fetch_failed", false),
+        CrawlOutcome::NoItems => ("no_items", false),
+        CrawlOutcome::LoadFailed => ("load_failed", false),
+        CrawlOutcome::NothingWritable => ("nothing_writable", true),
+        CrawlOutcome::SaveFailed => ("save_failed", false),
+        CrawlOutcome::Committed => ("committed", true),
+    };
+    tracing::info!(site = SITE, outcome = name, "Recording the end of a crawl");
+    let recorded = store::record_finish(
+        crawler.db.pool(),
+        run,
+        SITE,
+        &crawler.target,
+        name,
+        crawler.read,
+        read,
+    )
+    .await;
+    match recorded {
+        Ok(()) => tracing::info!(site = SITE, "Recording the end of the crawl committed"),
+        Err(error) => tracing::warn!(site = SITE, %error, "Recording the end of the crawl failed"),
+    }
+    Ok(outcome)
+}
 
 #[cfg(test)]
 mod spots {

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE crawl_sites\n         SET next_request_at = clock_timestamp() + make_interval(secs => $2),\n             requests = CASE WHEN day = (now() AT TIME ZONE 'Asia/Tokyo')::date\n                             THEN requests + 1 ELSE 1 END,\n             day = (now() AT TIME ZONE 'Asia/Tokyo')::date\n         WHERE site = $1 AND stopped_at IS NULL AND next_request_at <= clock_timestamp()\n           AND (day IS DISTINCT FROM (now() AT TIME ZONE 'Asia/Tokyo')::date OR requests < $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2a657208c44a3a57124765063da5042cfc8b62661afef032a3d367b77404b82a"
+}

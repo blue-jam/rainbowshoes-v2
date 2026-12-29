@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE site_works SET cycle_started_at = now() WHERE site = $1 AND title_ids = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "59221c580ee7e17f40511efdfc0724537bf660fbda94afb1c25cede215e4cc90"
+}

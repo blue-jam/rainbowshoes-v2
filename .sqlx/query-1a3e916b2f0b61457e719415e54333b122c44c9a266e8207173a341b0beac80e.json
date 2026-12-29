@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO site_works (site, title_ids, title) VALUES ($1, $2, $3)\n             ON CONFLICT (site, title_ids) DO UPDATE SET title = excluded.title",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1a3e916b2f0b61457e719415e54333b122c44c9a266e8207173a341b0beac80e"
+}

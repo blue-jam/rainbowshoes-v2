@@ -9,6 +9,7 @@ pub mod import;
 pub mod masters;
 pub mod runtime;
 pub mod schedule;
+pub mod shops;
 
 #[cfg(verus_only)]
 mod verus_specs;

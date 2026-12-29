@@ -1,6 +1,6 @@
 # M2: クローラー(AMNIBUS)
 
-状態: **承認待ち**(Gemini と Claude のレビューは2回目で両方承認。実装は未着手)。調査の根拠: [research/m2-crawler.md](../research/m2-crawler.md)、[research/m2-sites.md](../research/m2-sites.md)
+状態: **承認済み**(2026-12-30、利用者「この仕様を承認します」。Gemini と Claude のレビューは2回目で両方承認)。調査の根拠: [research/m2-crawler.md](../research/m2-crawler.md)、[research/m2-sites.md](../research/m2-sites.md)
 
 AMNIBUS の商品一覧を1ページ読み、商品の名前、価格、販売状況、作品を保存します。詳細ページは読みません。画像は取得しません。
 
