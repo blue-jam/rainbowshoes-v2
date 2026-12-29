@@ -100,7 +100,7 @@ pub open spec fn works_follow_the_matching_rule(
         )
 }
 
-/// What one save may write.
+/// What one save may write. There is no save without a product that can be saved.
 pub open spec fn what_is_saved_follows_the_rules(
     snapshot: Snapshot,
     page: Page,
@@ -108,6 +108,7 @@ pub open spec fn what_is_saved_follows_the_rules(
     statuses: Seq<SaleStatus>,
     works: Seq<Option<String>>,
 ) -> bool {
+    &&& some_item_is_writable(page.items())
     &&& offers_follow_the_ingest_rules(snapshot.offers(), page.items(), changes)
     &&& statuses_follow_the_site_signs(page.items(), statuses)
     &&& works_follow_the_matching_rule(page.items(), snapshot.work_names(), works)
@@ -212,7 +213,9 @@ pub open spec fn are_the_work_names_of(names: Seq<Record>, snapshot: Snapshot) -
 }
 
 // TRUSTED: planning stub. To be: returns a page only when robots.txt allows the address, the host
-// rested long enough, the response arrived and it could be read.
+// rested long enough, the response arrived and every entry of its product list was read. A missing
+// or unreadable list, or one unreadable entry, gives None; a well-formed empty list gives a page
+// with no items.
 #[verifier::external_body]
 pub async fn fetch_page(crawler: &mut Crawler) -> (page: Option<Page>)
     ensures
@@ -221,7 +224,8 @@ pub async fn fetch_page(crawler: &mut Crawler) -> (page: Option<Page>)
     unimplemented!()
 }
 
-// TRUSTED: planning stub. To be: copies the products read from the page, in order.
+// TRUSTED: planning stub. To be: copies the products read from the page, in order, each keyed by
+// the scope "amnibus" and the site's product ID.
 #[verifier::external_body]
 pub fn listed_items(page: &Page) -> (items: Vec<Listed>)
     ensures
@@ -231,7 +235,8 @@ pub fn listed_items(page: &Page) -> (items: Vec<Listed>)
 }
 
 // TRUSTED: planning stub. To be: opens one transaction and reads the site's offers and the work
-// names; a unique constraint keeps the offers apart.
+// names; a unique constraint on (site, site's product ID) keeps the offers' keys apart. The URL is
+// made from that ID.
 #[verifier::external_body]
 pub async fn begin_crawl(crawler: &mut Crawler) -> (snapshot: Option<Snapshot>)
     ensures
@@ -241,7 +246,8 @@ pub async fn begin_crawl(crawler: &mut Crawler) -> (snapshot: Option<Snapshot>)
     unimplemented!()
 }
 
-// TRUSTED: planning stub. To be: copies the snapshot's offer keys.
+// TRUSTED: planning stub. To be: copies the snapshot's offer keys, with the scope "amnibus" and the
+// site's product ID, as the listed products have them.
 #[verifier::external_body]
 pub fn offer_keys(snapshot: &Snapshot) -> (keys: Vec<MasterKey>)
     ensures
@@ -261,7 +267,8 @@ pub fn work_names(snapshot: &Snapshot) -> (names: Vec<Record>)
 
 // TRUSTED: planning stub. To be: writes the changes with their statuses, works, prices and
 // addresses in the snapshot's transaction, keeps the first-registered time and a known work,
-// deletes nothing, and returns true only after the commit was confirmed.
+// deletes nothing, logs how many statuses are unknown (also when zero), and returns true only after
+// the commit was confirmed; false after a lost answer to COMMIT leaves the outcome unknown.
 #[verifier::external_body]
 pub async fn save_page(
     crawler: &mut Crawler,
@@ -462,6 +469,23 @@ mod spots {
             } by {
                 assert(seq![item][0] == item);
                 assert(!a_label_names_the_work(item.labels@, Seq::<Record>::empty(), work@));
+            }
+        }
+    }
+
+    /// pdd_spot: a page with no product to save can't be handed to the save.
+    #[test]
+    fn spot_nothing_to_save_is_not_saved() {
+        proof {
+            assert forall|snapshot: Snapshot, page: Page| page.items().len() == 0 implies
+                !#[trigger] what_is_saved_follows_the_rules(
+                snapshot,
+                page,
+                Seq::<Change>::empty(),
+                Seq::<SaleStatus>::empty(),
+                Seq::<Option<String>>::empty(),
+            ) by {
+                assert(!some_item_is_writable(page.items()));
             }
         }
     }

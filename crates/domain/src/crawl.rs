@@ -280,15 +280,17 @@ mod spots {
     fn spot_one_work_by_two_names() {
         proof {
             reveal_strlit("作品A");
+            reveal_strlit("略称");
             reveal_strlit("w1");
         }
-        let labels = vec!["作品A".to_owned()];
-        let names = vec![work_name("w1", "作品A"), work_name("w1", "作品A")];
+        let labels = vec!["作品A".to_owned(), "略称".to_owned()];
+        let names = vec![work_name("w1", "作品A"), work_name("w1", "略称")];
         let chosen = choose_work(&labels, &names);
         proof {
             assert(names@[0].name@ == labels@[0]@);
             assert(a_label_names_the_work(labels@, names@, "w1"@));
             assert(is_the_only_named_work(labels@, names@, "w1"@));
+            assert(chosen matches Some(id) && id@ == "w1"@);
         }
         runtime_assert(chosen.is_some());
     }
