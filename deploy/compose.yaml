@@ -76,13 +76,13 @@ services:
     image: ghcr.io/blue-jam/rainbowshoes-v2-opensearch:${IMAGE_TAG:-main}
     pull_policy: always
     restart: unless-stopped
-    mem_limit: 4g
+    mem_limit: 2g
     environment:
       discovery.type: single-node
       # No authentication: the service stays on the internal network.
       DISABLE_SECURITY_PLUGIN: "true"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
-      OPENSEARCH_JAVA_OPTS: -Xms2g -Xmx2g
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
     ulimits:
       nofile:
         soft: 65536

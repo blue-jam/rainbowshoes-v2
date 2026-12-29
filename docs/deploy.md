@@ -18,7 +18,7 @@
 echo 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-opensearch.conf
 sudo sysctl --system
 sysctl vm.max_map_count   # 262144 以上ならよい
-free -h                   # available が 6GB 以上あることを確認
+free -h                   # available が 4GiB 以上あることを確認(ほかのアプリと共用)
 ```
 
 ## 2. DNS(star-domain)
