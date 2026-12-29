@@ -1,6 +1,6 @@
 # M1: マスタの取り込みとスキーマ
 
-状態: **未承認**(2026-12-29)。調査の根拠: [research/m1-sources.md](../research/m1-sources.md)
+状態: **承認済み**(2026-12-29、[回答](pdd-chat:pkce56f90b?at=2026-12-29T00%3A29%3A50.670Z&claude=4ccc6628-6719-4fac-a232-6971c1205cc9))。調査の根拠: [research/m1-sources.md](../research/m1-sources.md)
 
 ## 決まったこと
 
