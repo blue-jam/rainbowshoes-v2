@@ -1,6 +1,7 @@
 //! Handlers, jobs and adapters to the outside world.
 
 pub mod config;
+pub mod crawl;
 pub mod db;
 pub mod health;
 pub mod http;
