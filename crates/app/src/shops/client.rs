@@ -255,8 +255,9 @@ impl ShopClient {
             || headers.contains_key("cf-mitigated")
             || (status.is_redirection()
                 && headers
-                    .get(header::LOCATION)
-                    .is_some_and(|to| asks_for_a_person(&String::from_utf8_lossy(to.as_bytes()))))
+                    .get_all(header::LOCATION)
+                    .iter()
+                    .any(|to| asks_for_a_person(&String::from_utf8_lossy(to.as_bytes()))))
         {
             return Ok(Sent::Refused(format!("{path} answered {status}")));
         }

@@ -282,15 +282,20 @@ fn yen(price: &str) -> anyhow::Result<i32> {
     let (Some(_), Some(after), None) = (parts.next(), parts.next(), parts.next()) else {
         bail!("not a price: {price:?}");
     };
-    // Only the note on the tax may follow: a number written another way is not cut short.
-    let after = after.trim_start();
+    // Only the one note the shop writes may follow: a number or a note written another way is
+    // not cut short.
+    let after = after.trim();
     let end = after
         .find(|c: char| !c.is_ascii_digit() && c != ',')
         .unwrap_or(after.len());
     let (number, note) = after.split_at(end);
-    let note = note.trim_start();
+    // Thousands are separated in threes, if at all.
+    let mut groups = number.split(',');
+    let first = groups.next().map_or(0, str::len);
+    let grouped =
+        !number.contains(',') || ((1..=3).contains(&first) && groups.all(|group| group.len() == 3));
     ensure!(
-        note.is_empty() || note.starts_with(['（', '(']),
+        grouped && matches!(note.trim_start(), "" | "（税込）" | "(税込)"),
         "not a price: {price:?}"
     );
     number

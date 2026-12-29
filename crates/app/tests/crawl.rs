@@ -693,6 +693,24 @@ async fn a_work_listing_that_is_not_read_whole_saves_nothing(pool: PgPool) {
         work_listing(1, &[card(1, "缶バッジ", &["¥ 990 / ¥ 90"], "在庫あり")]),
         work_listing(1, &[card(1, "缶バッジ", &["¥ 18，975"], "在庫あり")]),
         work_listing(1, &[card(1, "缶バッジ", &["¥ 18 975"], "在庫あり")]),
+        work_listing(
+            1,
+            &[card(
+                1,
+                "缶バッジ",
+                &["¥ 1,000（税抜）1,100（税込）"],
+                "在庫あり",
+            )],
+        ),
+        work_listing(
+            1,
+            &[card(1, "缶バッジ", &["¥ 1,000（税込）〜2,000"], "在庫あり")],
+        ),
+        work_listing(1, &[card(1, "缶バッジ", &["¥ 1,000（"], "在庫あり")]),
+        work_listing(1, &[card(1, "缶バッジ", &["¥ 18,97（税込）"], "在庫あり")]),
+        work_listing(1, &[card(1, "缶バッジ", &["¥ 18,,975"], "在庫あり")]),
+        work_listing(1, &[card(1, "缶バッジ", &["¥ ,990"], "在庫あり")]),
+        work_listing(1, &[card(1, "缶バッジ", &["¥ 990,"], "在庫あり")]),
         work_listing(1, &[card(1, "缶バッジ", &["¥ 990"], " ")]),
         work_listing(2, &[good.clone(), good.clone()]),
         // A card outside the block of cards is not of this listing.
