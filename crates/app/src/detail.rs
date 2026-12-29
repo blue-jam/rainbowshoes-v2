@@ -6,14 +6,21 @@
 use vstd::prelude::*;
 
 use crate::crawl::Crawler;
+// Only the planned body calls this.
+#[allow(unused_imports)]
+use rainbowshoes_domain::detail::can_save_text;
+#[cfg(verus_only)]
+use rainbowshoes_domain::detail::the_text_can_be_saved;
 
 verus! {
 
 /// One outside step of reading a product's page. Only the proof sees these.
 pub ghost enum DetailStep {
-    /// The product ID the page shows, or `None` when the page was not fetched or not readable.
-    Fetched(Option<Seq<char>>),
-    Saved(bool),
+    /// The product asked for, and the ID and text the page shows. `None` when the page was not
+    /// fetched or not readable.
+    Fetched(Seq<char>, Option<(Seq<char>, Seq<char>)>),
+    /// The product written to, the text, and whether the save was committed.
+    Saved(Seq<char>, Seq<char>, bool),
 }
 
 /// How the reading of one product's page ended.
@@ -21,6 +28,7 @@ pub ghost enum DetailStep {
 pub enum DetailOutcome {
     FetchFailed,
     OtherProduct,
+    Unusable,
     SaveFailed,
     Committed,
 }
@@ -30,20 +38,21 @@ pub enum DetailOutcome {
 #[verifier::external_body]
 pub struct DetailPage {
     product_id: String,
-    description: String,
+    text: String,
 }
 
 impl Crawler {
-    /// The outside steps run so far while reading product pages, in order.
+    /// The outside steps run so far while reading product pages, in order. Kept apart from
+    /// `steps`, which is the history of the listings.
     pub uninterp spec fn detail_steps(&self) -> Seq<DetailStep>;
-
-    /// The ID of the product whose page is to be read.
-    pub uninterp spec fn asked(&self) -> Seq<char>;
 }
 
 impl DetailPage {
     /// The product ID the page shows.
     pub uninterp spec fn product(&self) -> Seq<char>;
+
+    /// The text about the product.
+    pub uninterp spec fn text(&self) -> Seq<char>;
 }
 
 /// The outside steps each outcome stands for, `asked` being the product whose page was wanted.
@@ -53,21 +62,28 @@ pub open spec fn the_detail_steps_of_the_outcome(
     asked: Seq<char>,
 ) -> bool {
     match outcome {
-        DetailOutcome::FetchFailed => ran == seq![DetailStep::Fetched(None)],
-        DetailOutcome::OtherProduct => exists|shown: Seq<char>|
-            shown != asked && ran == #[trigger] seq![DetailStep::Fetched(Some(shown))],
-        DetailOutcome::SaveFailed => ran == seq![
-            DetailStep::Fetched(Some(asked)),
-            DetailStep::Saved(false),
-        ],
-        DetailOutcome::Committed => ran == seq![
-            DetailStep::Fetched(Some(asked)),
-            DetailStep::Saved(true),
-        ],
+        DetailOutcome::FetchFailed => ran == seq![DetailStep::Fetched(asked, None)],
+        DetailOutcome::OtherProduct => exists|shown: Seq<char>, text: Seq<char>|
+            shown != asked && ran == #[trigger] seq![DetailStep::Fetched(asked, Some((shown, text)))],
+        DetailOutcome::Unusable => exists|text: Seq<char>|
+            !the_text_can_be_saved(asked, text) && ran == #[trigger] seq![
+                DetailStep::Fetched(asked, Some((asked, text))),
+            ],
+        DetailOutcome::SaveFailed => exists|text: Seq<char>|
+            the_text_can_be_saved(asked, text) && ran == #[trigger] seq![
+                DetailStep::Fetched(asked, Some((asked, text))),
+                DetailStep::Saved(asked, text, false),
+            ],
+        DetailOutcome::Committed => exists|text: Seq<char>|
+            the_text_can_be_saved(asked, text) && ran == #[trigger] seq![
+                DetailStep::Fetched(asked, Some((asked, text))),
+                DetailStep::Saved(asked, text, true),
+            ],
     }
 }
 
-/// The outcome is the one the steps that ran stand for.
+/// CRAWL-2: ページを読めないか、別の商品のページか、文章を保存できなければ何も保存しない。
+/// 保存は頼んだ商品にそのページの文章で1回だけ呼び、コミットできたときだけ「成功」を返す。
 pub open spec fn the_detail_outcome_reports_the_steps_that_ran(
     outcome: DetailOutcome,
     before: Seq<DetailStep>,
@@ -81,55 +97,71 @@ pub open spec fn the_detail_outcome_reports_the_steps_that_ran(
         }
 }
 
-/// The page shows the product that was asked for.
-pub open spec fn is_the_asked_products_page(shown: Seq<char>, asked: Seq<char>) -> bool {
-    shown == asked
+/// The page shows the product asked for, and its text can be saved.
+pub open spec fn the_page_is_ready_to_save(
+    asked: Seq<char>,
+    shown: Seq<char>,
+    text: Seq<char>,
+) -> bool {
+    &&& shown == asked
+    &&& the_text_can_be_saved(asked, text)
 }
 
-/// The fetch was recorded with the product the page shows.
+/// The fetch was recorded with the product asked for and what the page shows.
 pub open spec fn the_detail_fetch_was_recorded(
     before: Seq<DetailStep>,
     after: Seq<DetailStep>,
+    asked: Seq<char>,
     page: Option<DetailPage>,
 ) -> bool {
     after == before.push(
         DetailStep::Fetched(
+            asked,
             match page {
-                Some(p) => Some(p.product()),
+                Some(p) => Some((p.product(), p.text())),
                 None => None,
             },
         ),
     )
 }
 
-/// The step was recorded, saying whether the save was committed.
+/// The save was recorded with what it wrote and whether it was committed.
 pub open spec fn the_detail_save_was_recorded(
     before: Seq<DetailStep>,
     after: Seq<DetailStep>,
+    asked: Seq<char>,
+    text: Seq<char>,
     ok: bool,
 ) -> bool {
-    after == before.push(DetailStep::Saved(ok))
+    after == before.push(DetailStep::Saved(asked, text, ok))
 }
 
-// TRUSTED: planning stub. To be: returns a page only when robots.txt allows the address, the shop
-// rested its interval, the response arrived, and the page names its product and holds a text about
-// it that is neither empty nor too long.
-#[verifier::external_body]
-pub async fn fetch_detail(crawler: &mut Crawler) -> (page: Option<DetailPage>)
-    ensures
-        // ページは、robots.txt が許すものだけを、一覧と同じ間隔と1日の上限の中で取得する
-        // 説明の欄の本文、仕様、特典を文章として読み、欄がないか空か長すぎれば読めなかったことにする
-        the_detail_fetch_was_recorded(old(crawler).detail_steps(), final(crawler).detail_steps(), page),
-        final(crawler).asked() == old(crawler).asked(),
-{
-    unimplemented!()
+/// The string is the ID the page shows.
+pub open spec fn is_the_shown_id(id: Seq<char>, page: DetailPage) -> bool {
+    id == page.product()
 }
 
-// TRUSTED: planning stub. To be: copies the ID of the product to read.
+/// The string is the page's text.
+pub open spec fn is_the_pages_text(text: Seq<char>, page: DetailPage) -> bool {
+    text == page.text()
+}
+
+// TRUSTED: planning stub. To be: asks for the page of this product only when robots.txt allows the
+// address, after the shop's interval and within the day's limit; asks for no image and follows no
+// redirect; a refusal or a page that asks for a person stops the crawl. It returns a page only
+// when the response arrived, the page names its product in `og:url` and holds the block of the
+// description. The text is that whole block but the company's logo, one line to each block
+// element. The `ensures` states none of this; tests against a stand-in shop check it.
 #[verifier::external_body]
-pub fn asked_id(crawler: &Crawler) -> (id: String)
+pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Option<DetailPage>)
     ensures
-        id@ == crawler.asked(),
+        // ページは一覧と同じ約束で取得し、説明の欄の文章全体を読み、欄がなければ読めなかったことにする
+        the_detail_fetch_was_recorded(
+            old(crawler).detail_steps(),
+            final(crawler).detail_steps(),
+            product_id@,
+            page,
+        ),
 {
     unimplemented!()
 }
@@ -138,24 +170,38 @@ pub fn asked_id(crawler: &Crawler) -> (id: String)
 #[verifier::external_body]
 pub fn shown_id(page: &DetailPage) -> (id: String)
     ensures
-        id@ == page.product(),
+        is_the_shown_id(id@, *page),
 {
     unimplemented!()
 }
 
-// TRUSTED: planning stub. To be: writes the page's text to the offer of that product alone, in one
-// transaction, and returns true only after the commit was confirmed.
+// TRUSTED: planning stub. To be: copies the page's text.
 #[verifier::external_body]
-pub async fn save_detail(crawler: &mut Crawler, page: &DetailPage) -> (committed: bool)
-    requires
-        is_the_asked_products_page(page.product(), old(crawler).asked()),
+pub fn page_text(page: &DetailPage) -> (text: String)
     ensures
+        is_the_pages_text(text@, *page),
+{
+    unimplemented!()
+}
+
+// TRUSTED: planning stub. To be: writes the page's text and the day it was read to the one offer
+// of this product and changes no other column; returns true only when exactly that row was written
+// and the commit was confirmed. After a lost answer to COMMIT the text may be saved although it
+// returns false. Tests on PostgreSQL check it.
+#[verifier::external_body]
+pub async fn save_detail(crawler: &mut Crawler, product_id: &str, page: &DetailPage) -> (committed:
+    bool)
+    requires
+        the_page_is_ready_to_save(product_id@, page.product(), page.text()),
+    ensures
+        // 保存は、その商品の1件だけに文章と読んだ日を書き、ほかの項目を変えない
         the_detail_save_was_recorded(
             old(crawler).detail_steps(),
             final(crawler).detail_steps(),
+            product_id@,
+            page.text(),
             committed,
         ),
-        final(crawler).asked() == old(crawler).asked(),
 {
     unimplemented!()
 }
@@ -163,16 +209,16 @@ pub async fn save_detail(crawler: &mut Crawler, page: &DetailPage) -> (committed
 /// The reading of one product's page.
 // TRUSTED: planning stub; proven after the plan is approved.
 #[verifier::external_body]
-pub async fn crawl_detail(crawler: &mut Crawler) -> (outcome: DetailOutcome)
+pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: DetailOutcome)
     ensures
-        // ページを読めなかった場合は、何も保存しない
-        // ページの商品 ID が頼んだ商品と違う場合は、何も保存しない
-        // 保存を呼ぶのは1回だけで、「成功」はコミットできたときだけ返す
+        // ページを読めないか、別の商品のページなら、何も保存しない
+        // 文章が空か2万字超なら、何も保存しない
+        // 保存は頼んだ商品にそのページの文章で1回だけ呼び、「成功」はコミットできたときだけ返す
         the_detail_outcome_reports_the_steps_that_ran(
             outcome,
             old(crawler).detail_steps(),
             final(crawler).detail_steps(),
-            old(crawler).asked(),
+            product_id@,
         ),
 {
     unimplemented!()
@@ -198,43 +244,66 @@ mod spots {
         )
     }
 
+    /// Only `ran` itself explains a history that is `ran`.
+    proof fn only_these_steps(outcome: DetailOutcome, ran: Seq<DetailStep>, asked: Seq<char>)
+        requires
+            !the_detail_steps_of_the_outcome(outcome, ran, asked),
+        ensures
+            !reports(outcome, ran, asked),
+    {
+        assert forall|other: Seq<DetailStep>|
+            Seq::<DetailStep>::empty() + ran == #[trigger] (Seq::<DetailStep>::empty() + other)
+            implies !the_detail_steps_of_the_outcome(outcome, other, asked) by {
+            assert(other =~= ran);
+        }
+    }
+
     /// pdd_spot: a page that was not read saves nothing and is not a success.
     #[test]
     fn spot_an_unread_page_is_not_a_success() {
         proof {
             reveal_strlit("1");
             let asked = "1"@;
-            let ran = seq![DetailStep::Fetched(None)];
+            let ran = seq![DetailStep::Fetched(asked, None)];
             assert(reports(DetailOutcome::FetchFailed, ran, asked));
-            assert(!reports(DetailOutcome::Committed, ran, asked)) by {
-                assert forall|other: Seq<DetailStep>|
-                    Seq::<DetailStep>::empty() + ran == #[trigger] (Seq::<DetailStep>::empty() + other)
-                    implies !the_detail_steps_of_the_outcome(DetailOutcome::Committed, other, asked) by {
-                    assert(other =~= ran);
+            assert(!the_detail_steps_of_the_outcome(DetailOutcome::Committed, ran, asked)) by {
+                assert forall|text: Seq<char>| ran != #[trigger] seq![
+                    DetailStep::Fetched(asked, Some((asked, text))),
+                    DetailStep::Saved(asked, text, true),
+                ] by {
+                    assert(ran.len() == 1);
                 }
             }
+            only_these_steps(DetailOutcome::Committed, ran, asked);
         }
     }
 
-    /// pdd_spot: the page of product 2 is not saved when product 1 was asked for.
+    /// pdd_spot: the page of product 2 is not ready to save when product 1 was asked for.
     #[test]
     fn spot_another_products_page_is_not_saved() {
         proof {
             reveal_strlit("1");
             reveal_strlit("2");
-            assert("1"@[0] != "2"@[0]);
-            assert(!is_the_asked_products_page("2"@, "1"@));
-            assert(is_the_asked_products_page("1"@, "1"@));
-            assert(reports(DetailOutcome::OtherProduct, seq![DetailStep::Fetched(Some("2"@))], "1"@));
-            assert(!the_detail_steps_of_the_outcome(
-                DetailOutcome::Committed,
-                seq![DetailStep::Fetched(Some("2"@)), DetailStep::Saved(true)],
-                "1"@,
-            )) by {
-                let wrong = seq![DetailStep::Fetched(Some("2"@)), DetailStep::Saved(true)];
-                let right = seq![DetailStep::Fetched(Some("1"@)), DetailStep::Saved(true)];
-                assert(wrong[0] != right[0]);
-            }
+            reveal_strlit("a");
+            let (one, two, text) = ("1"@, "2"@, "a"@);
+            assert(one[0] != two[0]);
+            assert(!the_page_is_ready_to_save(one, two, text));
+            assert(the_page_is_ready_to_save(one, one, text));
+            let ran = seq![DetailStep::Fetched(one, Some((two, text)))];
+            assert(reports(DetailOutcome::OtherProduct, ran, one));
+        }
+    }
+
+    /// pdd_spot: an empty text is not ready to save, and is reported as unusable.
+    #[test]
+    fn spot_an_empty_text_is_unusable() {
+        proof {
+            reveal_strlit("1");
+            let asked = "1"@;
+            let empty = Seq::<char>::empty();
+            assert(!the_page_is_ready_to_save(asked, asked, empty));
+            let ran = seq![DetailStep::Fetched(asked, Some((asked, empty)))];
+            assert(reports(DetailOutcome::Unusable, ran, asked));
         }
     }
 
@@ -243,40 +312,107 @@ mod spots {
     fn spot_only_a_commit_is_a_success() {
         proof {
             reveal_strlit("1");
-            let asked = "1"@;
-            let failed = seq![DetailStep::Fetched(Some(asked)), DetailStep::Saved(false)];
-            let done = seq![DetailStep::Fetched(Some(asked)), DetailStep::Saved(true)];
+            reveal_strlit("a");
+            let (asked, text) = ("1"@, "a"@);
+            let failed = seq![
+                DetailStep::Fetched(asked, Some((asked, text))),
+                DetailStep::Saved(asked, text, false),
+            ];
+            let done = seq![
+                DetailStep::Fetched(asked, Some((asked, text))),
+                DetailStep::Saved(asked, text, true),
+            ];
+            assert(the_text_can_be_saved(asked, text));
+            assert(failed == seq![
+                DetailStep::Fetched(asked, Some((asked, text))),
+                DetailStep::Saved(asked, text, false),
+            ]);
+            assert(the_detail_steps_of_the_outcome(DetailOutcome::SaveFailed, failed, asked));
             assert(reports(DetailOutcome::SaveFailed, failed, asked));
+            assert(done == seq![
+                DetailStep::Fetched(asked, Some((asked, text))),
+                DetailStep::Saved(asked, text, true),
+            ]);
+            assert(the_detail_steps_of_the_outcome(DetailOutcome::Committed, done, asked));
             assert(reports(DetailOutcome::Committed, done, asked));
             assert(!the_detail_steps_of_the_outcome(DetailOutcome::Committed, failed, asked)) by {
-                assert(failed[1] != done[1]);
+                assert forall|other: Seq<char>| failed != #[trigger] seq![
+                    DetailStep::Fetched(asked, Some((asked, other))),
+                    DetailStep::Saved(asked, other, true),
+                ] by {
+                    assert(failed[1] == DetailStep::Saved(asked, text, false));
+                }
             }
+            only_these_steps(DetailOutcome::Committed, failed, asked);
         }
     }
 
-    /// pdd_spot: the asked product's own page is never reported as another product's.
+    /// pdd_spot: each outcome that saves nothing, or fails to save, is told apart by the page
+    /// that was read: it is neither another product's page nor one without a text to save.
     #[test]
-    fn spot_the_asked_page_is_not_another_product() {
+    fn spot_an_outcome_matches_only_its_own_page() {
         proof {
             reveal_strlit("1");
-            let asked = "1"@;
-            let ran = seq![DetailStep::Fetched(Some(asked))];
-            assert(!the_detail_steps_of_the_outcome(DetailOutcome::OtherProduct, ran, asked)) by {
-                assert forall|shown: Seq<char>|
-                    ran == #[trigger] seq![DetailStep::Fetched(Some(shown))] implies shown == asked by {
-                    assert(ran[0] == DetailStep::Fetched(Some(shown)));
+            reveal_strlit("a");
+            let (asked, text) = ("1"@, "a"@);
+            let empty = Seq::<char>::empty();
+            let ours = seq![DetailStep::Fetched(asked, Some((asked, text)))];
+            assert(!the_detail_steps_of_the_outcome(DetailOutcome::OtherProduct, ours, asked)) by {
+                assert forall|shown: Seq<char>, other: Seq<char>|
+                    ours == #[trigger] seq![DetailStep::Fetched(asked, Some((shown, other)))]
+                    implies shown == asked by {
+                    assert(ours[0] == DetailStep::Fetched(asked, Some((shown, other))));
+                }
+            }
+            assert(!the_detail_steps_of_the_outcome(DetailOutcome::Unusable, ours, asked)) by {
+                assert forall|other: Seq<char>|
+                    ours == #[trigger] seq![DetailStep::Fetched(asked, Some((asked, other)))]
+                    implies the_text_can_be_saved(asked, other) by {
+                    assert(ours[0] == DetailStep::Fetched(asked, Some((asked, other))));
+                }
+            }
+            let wrote_empty = seq![
+                DetailStep::Fetched(asked, Some((asked, empty))),
+                DetailStep::Saved(asked, empty, false),
+            ];
+            assert(!the_detail_steps_of_the_outcome(
+                DetailOutcome::SaveFailed,
+                wrote_empty,
+                asked,
+            )) by {
+                assert forall|other: Seq<char>|
+                    wrote_empty == #[trigger] seq![
+                        DetailStep::Fetched(asked, Some((asked, other))),
+                        DetailStep::Saved(asked, other, false),
+                    ] implies !the_text_can_be_saved(asked, other) by {
+                    assert(wrote_empty[1] == DetailStep::Saved(asked, other, false));
                 }
             }
         }
     }
 
-    /// pdd_spot: every outside step is recorded.
+    /// pdd_spot: every outside step is recorded with what it was given.
     #[test]
     fn spot_the_steps_are_recorded() {
         proof {
+            reveal_strlit("1");
+            let asked = "1"@;
             let before = Seq::<DetailStep>::empty();
-            assert(the_detail_fetch_was_recorded(before, before.push(DetailStep::Fetched(None)), None));
-            assert(the_detail_save_was_recorded(before, before.push(DetailStep::Saved(true)), true));
+            assert(the_detail_fetch_was_recorded(
+                before,
+                before.push(DetailStep::Fetched(asked, None)),
+                asked,
+                None,
+            ));
+            assert(the_detail_save_was_recorded(
+                before,
+                before.push(DetailStep::Saved(asked, asked, true)),
+                asked,
+                asked,
+                true,
+            ));
+            assert forall|page: DetailPage| #[trigger] is_the_shown_id(page.product(), page) by {}
+            assert forall|page: DetailPage| #[trigger] is_the_pages_text(page.text(), page) by {}
         }
     }
 
@@ -286,8 +422,36 @@ mod spots {
     fn refute_unread_page_is_saved() {
         proof {
             reveal_strlit("1");
-            let ran = seq![DetailStep::Fetched(None), DetailStep::Saved(true)];
+            let ran = seq![
+                DetailStep::Fetched("1"@, None),
+                DetailStep::Saved("1"@, "1"@, true),
+            ];
             assert(reports(DetailOutcome::FetchFailed, ran, "1"@));
+        }
+    }
+
+    /// pdd_refute: another product's page is not ready to save.
+    #[cfg(pdd_refute = "other_products_page_is_saved")]
+    #[test]
+    fn refute_other_products_page_is_saved() {
+        proof {
+            reveal_strlit("1");
+            reveal_strlit("2");
+            assert(the_page_is_ready_to_save("1"@, "2"@, "1"@));
+        }
+    }
+
+    /// pdd_refute: a failed commit is not a success.
+    #[cfg(pdd_refute = "failed_commit_is_a_success")]
+    #[test]
+    fn refute_failed_commit_is_a_success() {
+        proof {
+            reveal_strlit("1");
+            let ran = seq![
+                DetailStep::Fetched("1"@, Some(("1"@, "1"@))),
+                DetailStep::Saved("1"@, "1"@, false),
+            ];
+            assert(the_detail_steps_of_the_outcome(DetailOutcome::Committed, ran, "1"@));
         }
     }
 
