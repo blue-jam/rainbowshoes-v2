@@ -127,7 +127,9 @@ async fn dump(State(world): State<Shared>, headers: HeaderMap) -> Response {
                 "星の海 完全版",
                 "== 登場人物 ==\n; 本編の人\n{{Main|星の海のキャラクター一覧}}\n",
             ),
-            redirect("星の海のキャラクター一覧", "星の海の登場人物"),
+            // Named after no work: only the link through the redirect says whose it is.
+            redirect("星の海のキャラクター一覧", "船乗りの登場人物"),
+            page("船乗りの登場人物", "== 主要 ==\n; 船乗り\n"),
             page("星の海の登場人物", "== 主要 ==\n; 一覧の人\n"),
             page("星の漫画の登場人物", "== 主要 ==\n; 孤立した一覧の人\n"),
             page("無関係の登場人物", "== 主要 ==\n; 無関係の人\n"),
@@ -418,6 +420,7 @@ async fn character_lists_go_to_the_works_they_are_named_after(pool: PgPool) {
             "Q1/青空 ひかり",
             "Q3/一覧の人",
             "Q3/本編の人",
+            "Q3/船乗り",
         ]
     );
     // The spin-off keeps its own row, related to its original.

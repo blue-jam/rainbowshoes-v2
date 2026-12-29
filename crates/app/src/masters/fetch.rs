@@ -49,7 +49,7 @@ pub async fn fetch(client: &PoliteClient, sources: &Sources) -> anyhow::Result<M
     }
     let mut casts = Vec::new();
     let mut lists: BTreeMap<String, ListLinks> = BTreeMap::new();
-    let mut unreadable = 0;
+    let (mut unreadable, mut unread_redirects) = (0, 0);
     for (title, works) in &articles {
         let target = found.target(title).to_owned();
         let left = uses.entry(target.clone()).or_default();
@@ -61,6 +61,9 @@ pub async fn fetch(client: &PoliteClient, sources: &Sources) -> anyhow::Result<M
         };
         let Some(article) = article else {
             unreadable += 1;
+            if found.redirects.contains_key(title) {
+                unread_redirects += 1;
+            }
             continue;
         };
         for list in &article.character_pages {
@@ -83,16 +86,21 @@ pub async fn fetch(client: &PoliteClient, sources: &Sources) -> anyhow::Result<M
     let unlinked = ListLinks::default();
     for (title, list) in std::mem::take(&mut found.lists) {
         let links = lists.get(&title).unwrap_or(&unlinked);
+        let characters = list.characters.len();
         match Cast::of_list(&title, links, &titles, list) {
             Some(cast) => {
                 owned_lists += 1;
                 casts.push(cast);
             }
-            None => unowned_lists += 1,
+            None => {
+                tracing::debug!(title, characters, "No work owns this character list");
+                unowned_lists += 1;
+            }
         }
     }
     tracing::info!(
         unreadable,
+        unread_redirects,
         owned_lists,
         unowned_lists,
         missing_lists,

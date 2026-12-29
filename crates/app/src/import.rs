@@ -347,14 +347,16 @@ pub async fn run_import(importer: &mut Importer) -> anyhow::Result<ImportOutcome
     let attempt = store::record_start(importer.db.pool())
         .await
         .context("recording the start of the import failed")?;
+    tracing::info!("Recording the start of the import committed");
     importer.attempt = Some(attempt);
     let outcome = import_masters(importer).await;
     // A commit marks the run itself, in its own transaction.
     if !matches!(outcome, ImportOutcome::Committed) {
         tracing::info!("Recording a failed import");
-        if let Err(error) = store::record_failure(importer.db.pool(), attempt).await {
+        match store::record_failure(importer.db.pool(), attempt).await {
+            Ok(()) => tracing::info!("Recording the failed import committed"),
             // The row stays unfinished, which counts as a failure too.
-            tracing::warn!(%error, "Recording the failed import failed");
+            Err(error) => tracing::warn!(%error, "Recording the failed import failed"),
         }
     }
     Ok(outcome)

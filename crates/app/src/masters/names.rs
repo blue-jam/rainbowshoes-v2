@@ -72,7 +72,7 @@ fn starts_voice_credit(before: &str, rest: &str) -> bool {
     // Longer words only when they stand apart: "英語版声優:" labels a detail of the character
     // above.
     if previous.is_none_or(|c| c.is_whitespace() || c == ')')
-        && ["声優", "音声", "日本語音声"]
+        && ["声優", "音声", "日本語音声", "英語音声"]
             .iter()
             .any(|word| followed_by(word).is_some_and(|(mark, _)| CREDIT_MARKS.contains(&mark)))
     {
@@ -93,8 +93,10 @@ fn starts_voice_credit(before: &str, rest: &str) -> bool {
     !latin
         && ["CV", "cv", "C.V."].iter().any(|word| {
             followed_by(word).is_some_and(|(mark, next)| {
-                (mark == '.' || CREDIT_MARKS.contains(&mark))
-                    && !next.is_some_and(|c| c.is_ascii_digit())
+                // "C.V." ends in the mark already: anything after it is the actor.
+                let marked = *word == "C.V." || mark == '.' || CREDIT_MARKS.contains(&mark);
+                let numbered = next.is_some_and(|c| c.is_ascii_digit());
+                marked && !numbered
             })
         })
 }
@@ -221,6 +223,8 @@ mod tests {
             ("青空 CV.誰か", "青空"),
             ("青空 CV:誰か", "青空"),
             ("青空 C.V.:誰か", "青空"),
+            ("青空 C.V. 誰か", "青空"),
+            ("青空 英語音声:誰か", "青空"),
             ("青空 声優:誰か", "青空"),
             ("青空:声;誰か", "青空"),
             ("青空 日本語音声:誰か", "青空"),

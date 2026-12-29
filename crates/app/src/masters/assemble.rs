@@ -85,10 +85,26 @@ pub struct Titles {
 
 /// A title without the "(…)" that tells pages of the same name apart.
 fn without_disambiguator(title: &str) -> &str {
-    match title.rfind(" (") {
-        Some(at) if at > 0 && title.ends_with(')') => &title[..at],
-        _ => title,
+    if !title.ends_with(')') {
+        return title;
     }
+    let mut depth = 0usize;
+    for (at, c) in title.char_indices().rev() {
+        match c {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    return match title[..at].strip_suffix(' ') {
+                        Some(name) if !name.is_empty() => name,
+                        _ => title,
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+    title
 }
 
 impl Titles {
@@ -117,18 +133,18 @@ impl Titles {
         let linking: BTreeSet<&String> = links.strong.union(&links.mentioned).collect();
         let cleaned = clean_text(title);
         let title = without_disambiguator(&cleaned);
-        let end = LIST_MARKERS
+        // Without a link only the usual shape of title says whose list it is. A work's own name
+        // may hold a marker, so that shape is tried first.
+        let usual = LIST_SUFFIXES
+            .iter()
+            .find_map(|suffix| title.strip_suffix(suffix));
+        let marked = LIST_MARKERS
             .iter()
             .filter_map(|marker| title.find(marker))
-            .min();
-        let subject = end.map(|end| title[..end].trim_end());
-        // Without a link only the usual shape of title says whose list it is.
-        let usual = subject.is_some_and(|subject| {
-            LIST_SUFFIXES
-                .iter()
-                .any(|suffix| title.strip_prefix(subject) == Some(suffix))
-        });
-        if let Some(subject) = subject.filter(|_| usual || !linking.is_empty()) {
+            .min()
+            .map(|end| &title[..end])
+            .filter(|_| !linking.is_empty());
+        if let Some(subject) = usual.or(marked).map(str::trim_end) {
             let subject = name_key(subject);
             for key in [Some(subject.as_str()), subject.strip_suffix("シリーズ")]
                 .into_iter()
@@ -241,21 +257,28 @@ impl Folding {
 fn fold_target(
     data: &Wikidata,
     originals: &BTreeMap<(&str, String), Vec<&String>>,
-    id: &String,
+    id: &str,
     work: &Work,
 ) -> Option<String> {
-    let mut roots = BTreeSet::new();
-    find_roots(data, id, &mut BTreeSet::new(), &mut roots);
-    roots.remove(id);
-    let title = name_key(&work.name);
-    let target = match roots.len() {
-        0 if !work.original => first_id(work.franchises.iter().flat_map(|franchise| {
+    let roots = roots_of(data, id, &mut BTreeSet::new());
+    if roots.is_empty() && !work.original {
+        let title = name_key(&work.name);
+        return first_id(work.franchises.iter().flat_map(|franchise| {
             originals
                 .get(&(franchise.as_str(), title.clone()))
                 .into_iter()
                 .flatten()
                 .copied()
-        })),
+        }));
+    }
+    original_among(data, id, roots)
+}
+
+/// Which of the works at the ends of its "based on" chains `id` is another form of.
+fn original_among(data: &Wikidata, id: &str, mut roots: BTreeSet<String>) -> Option<String> {
+    let work = &data.works[id];
+    let title = name_key(&work.name);
+    let target = match roots.len() {
         1 => roots.pop_first(),
         // Several originals: only one with the same title is surely this work.
         _ => {
@@ -297,37 +320,65 @@ fn sources<'a>(data: &'a Wikidata, id: &str) -> impl Iterator<Item = &'a String>
         .filter(|source| data.works.get(*source).is_some_and(|w| gets_a_row(&w.name)))
 }
 
-/// A manga or light novel made from another work under a title of its own.
-fn is_spin_off(data: &Wikidata, id: &str) -> bool {
-    let work = &data.works[id];
-    let title = name_key(&work.name);
-    work.original
-        && sources(data, id).next().is_some()
-        && !sources(data, id).any(|source| title.starts_with(&name_key(&data.works[source].name)))
-}
-
-/// The listed works at the ends of the "based on" chains that start at `id`. A chain also ends at
-/// a spin-off, so that what is made from a spin-off belongs to it.
-fn find_roots(
-    data: &Wikidata,
-    id: &str,
-    seen: &mut BTreeSet<String>,
-    roots: &mut BTreeSet<String>,
-) {
-    if !seen.insert(id.to_owned()) {
-        return;
-    }
-    let sources: Vec<&String> = sources(data, id).collect();
-    if sources.is_empty() {
-        roots.insert(id.to_owned());
-    }
-    for source in sources {
-        if is_spin_off(data, source) {
+/// The works that the "based on" chains from `id` end at. A chain ends at a work that says no
+/// source, and at one that keeps a row of its own: what is made from a spin-off or a crossover
+/// belongs to it. `path` holds the works already on the chain, so a loop ends nowhere.
+fn roots_of(data: &Wikidata, id: &str, path: &mut BTreeSet<String>) -> BTreeSet<String> {
+    let mut roots = BTreeSet::new();
+    path.insert(id.to_owned());
+    for source in sources(data, id) {
+        if path.contains(source) {
+            continue;
+        }
+        if sources(data, source).next().is_none() {
+            roots.insert(source.clone());
+            continue;
+        }
+        let further = roots_of(data, source, path);
+        if further.is_empty() {
+            continue;
+        }
+        if original_among(data, source, further.clone()).is_none() {
             roots.insert(source.clone());
         } else {
-            find_roots(data, source, seen, roots);
+            roots.extend(further);
         }
     }
+    path.remove(id);
+    // What is based on both a spin-off and that spin-off's original is the spin-off's.
+    let earlier: Vec<String> = roots
+        .iter()
+        .filter(|root| {
+            roots
+                .iter()
+                .any(|later| later != *root && comes_from(data, later, root))
+        })
+        .cloned()
+        .collect();
+    for root in earlier {
+        roots.remove(&root);
+    }
+    roots
+}
+
+/// Whether a "based on" chain leads from `later` to `earlier` and none leads back.
+fn comes_from(data: &Wikidata, later: &str, earlier: &str) -> bool {
+    let reaches = |from: &str, to: &str| {
+        let mut seen = BTreeSet::new();
+        let mut waiting = vec![from];
+        while let Some(id) = waiting.pop() {
+            for source in sources(data, id) {
+                if source == to {
+                    return true;
+                }
+                if seen.insert(source) {
+                    waiting.push(source);
+                }
+            }
+        }
+        false
+    };
+    reaches(later, earlier) && !reaches(earlier, later)
 }
 
 /// Pairs of rows that are works of their own but where one is based on the other: each row with
@@ -583,6 +634,31 @@ mod tests {
     }
 
     #[test]
+    fn what_is_made_from_a_work_with_its_own_row_belongs_to_it() {
+        let data = data(vec![
+            ("Q1", work("長い題の原作", true, &[])),
+            ("Q2", work("略称", false, &["Q1"])),
+            ("Q3", work("略称 外伝", true, &["Q2"])),
+            ("Q4", work("略称 外伝 アニメ", false, &["Q3"])),
+            ("Q10", work("星", true, &[])),
+            ("Q11", work("月", true, &[])),
+            ("Q12", work("星×月", true, &["Q10", "Q11"])),
+            ("Q13", work("星×月 アニメ", false, &["Q12"])),
+            // Based on the spin-off and on its original.
+            ("Q20", work("空", true, &[])),
+            ("Q21", work("雲の話", true, &["Q20"])),
+            ("Q22", work("雲の話のアニメ", false, &["Q20", "Q21"])),
+        ]);
+        let folding = Folding::new(&data);
+        assert_eq!(
+            ["Q2", "Q3", "Q4"].map(|id| row(&folding, id)),
+            ["Q1", "Q3", "Q3"]
+        );
+        assert_eq!(row(&folding, "Q13"), "Q12");
+        assert_eq!(row(&folding, "Q22"), "Q21");
+    }
+
+    #[test]
     fn folds_are_followed_to_a_work_that_keeps_its_row() {
         let franchised = |name, original, based_on: &[&str]| Work {
             franchises: set(&["Q100"]),
@@ -683,6 +759,7 @@ mod tests {
             ("Q30", work("星", true, &[])),
             ("Q31", work("星の海", true, &[])),
             ("Q40", moon),
+            ("Q50", work("ある世界の人物", true, &[])),
         ]);
         let titles = Titles::new(&data, &Folding::new(&data));
         let owner = |title, links: &ListLinks| {
@@ -700,6 +777,11 @@ mod tests {
             owner("星シリーズの登場人物", &others).as_deref(),
             Some("Q30")
         );
+        // A linking work whose name starts the title, when no work is named by it.
+        assert_eq!(
+            owner("星の海 外伝の登場人物", &linked(&["Q2", "Q31"], &[])).as_deref(),
+            Some("Q31")
+        );
         // "星" does not start "星の空".
         assert_eq!(owner("星の空の登場人物", &others).as_deref(), Some("Q2"));
         assert_eq!(
@@ -712,6 +794,10 @@ mod tests {
         assert_eq!(owner("月の船の登場人物", &mention).as_deref(), Some("Q40"));
         // Without any link, the title must be the name and the usual ending.
         let none = ListLinks::default();
+        assert_eq!(
+            owner("ある世界の人物の登場人物", &none).as_deref(),
+            Some("Q50")
+        );
         for title in [
             "月の船の登場人物",
             "月の船の登場人物一覧",
@@ -772,10 +858,12 @@ mod tests {
             .insert("Q900".to_owned(), character("青空 (星)", &["Q1"]));
         data.characters
             .insert("Q901".to_owned(), character("月野(黒)", &["Q1"]));
+        data.characters
+            .insert("Q902".to_owned(), character("風間 (星 (漫画))", &["Q1"]));
         let folding = Folding::new(&data);
         let masters = assemble(data, &folding, Vec::new());
         let names: Vec<&str> = masters.characters.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["青空", "月野(黒)"]);
+        assert_eq!(names, ["青空", "月野(黒)", "風間"]);
     }
 
     #[test]

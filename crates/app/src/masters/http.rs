@@ -104,8 +104,9 @@ impl PoliteClient {
 
     /// What tells the file now at `url` from the ones that were there before.
     pub async fn version(&self, url: &str) -> anyhow::Result<String> {
+        // The client that downloads, so that both are told the same ETag.
         let response = self
-            .queries
+            .downloads
             .head(url)
             // The worker's heartbeat waits for this answer.
             .timeout(Duration::from_secs(20))
@@ -153,6 +154,12 @@ fn header(response: &Response, name: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
+/// Whether a connection that ended, `broke` or not, leaves nothing to ask for. Once everything
+/// is here, how it ends doesn't matter; without a length only a clean end says so.
+fn at_end(broke: bool, received: u64, total: Option<u64>) -> bool {
+    total.map_or(!broke, |total| received >= total)
+}
+
 /// The ETag, or else the modification time.
 fn version_of(response: &Response) -> Option<String> {
     header(response, ETAG.as_str()).or_else(|| header(response, LAST_MODIFIED.as_str()))
@@ -196,10 +203,7 @@ impl Download<'_> {
                 self.connect().await?;
                 continue;
             };
-            let chunk = response.chunk().await;
-            // Once everything is here, how the connection ends doesn't matter.
-            let complete = self.total.is_some_and(|total| self.received >= total);
-            match chunk {
+            match response.chunk().await {
                 Ok(Some(chunk)) => {
                     self.received += chunk.len() as u64;
                     self.since_connect += chunk.len() as u64;
@@ -209,9 +213,9 @@ impl Download<'_> {
                     }
                     return Ok(Some(chunk));
                 }
-                Ok(None) if complete || self.total.is_none() => return Ok(None),
+                Ok(None) if at_end(false, self.received, self.total) => return Ok(None),
                 Ok(None) => tracing::warn!(received = self.received, "The download stopped early"),
-                Err(_) if complete => return Ok(None),
+                Err(_) if at_end(true, self.received, self.total) => return Ok(None),
                 Err(error) => {
                     tracing::warn!(%error, received = self.received, "The download broke")
                 }
@@ -368,6 +372,16 @@ mod tests {
             into.extend_from_slice(&chunk);
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_break_after_the_last_byte_asks_for_nothing() {
+        assert!(at_end(true, 20, Some(20)));
+        assert!(at_end(false, 20, Some(20)));
+        assert!(!at_end(true, 19, Some(20)));
+        assert!(!at_end(false, 19, Some(20)));
+        assert!(!at_end(true, 20, None));
+        assert!(at_end(false, 20, None));
     }
 
     #[tokio::test]

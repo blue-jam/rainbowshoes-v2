@@ -2,7 +2,7 @@
 //! (`jawiki-latest-pages-articles.xml.bz2`). The dump is decompressed and read as it arrives:
 //! nothing goes to disk, and only the names found in it are kept in memory.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read};
 use std::sync::Arc;
 
@@ -26,8 +26,9 @@ const PROGRESS_EVERY: u64 = 500 * 1024 * 1024;
 pub struct Found {
     /// Wanted articles, read for their character sections.
     pub works: HashMap<String, Article>,
-    /// Every character-list article, by its title.
-    pub lists: HashMap<String, Article>,
+    /// Every character-list article, by its title. Ordered, so that runs agree on which entry of
+    /// a key comes first.
+    pub lists: BTreeMap<String, Article>,
     /// Redirects from a wanted or character-list title.
     pub redirects: HashMap<String, String>,
     /// Targets of wanted titles' redirects, read like wanted articles. Only a target that comes

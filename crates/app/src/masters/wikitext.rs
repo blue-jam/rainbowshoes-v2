@@ -511,14 +511,14 @@ fn character_of(part: Part) -> Option<Character> {
         || name.ends_with('。')
         || NOT_NAMES.contains(&name.as_str())
         || name.ends_with("声優")
+        || name.ends_with("音声")
         || name.ends_with('版')
     {
         return None;
     }
-    let reading = part.reading.filter(|kana| is_reading_of(&name, kana));
     // Only a two-part reading shows where a Japanese name splits.
     let (mut family_name, mut given_name) = (None, None);
-    if let Some(reading) = &reading
+    if let Some(reading) = &part.reading
         && reading.split(' ').count() == 2
         && let Some((family, given)) = name.split_once(' ')
         && !given.contains(' ')
@@ -529,7 +529,7 @@ fn character_of(part: Part) -> Option<Character> {
     Some(Character {
         aliases: super::clean_aliases(part.aliases, &name),
         name,
-        reading,
+        reading: part.reading,
         family_name,
         given_name,
     })
@@ -543,7 +543,7 @@ fn read_part(part: &str) -> Part {
     let mut note = String::new();
     // The closing characters still awaited.
     let mut open: Vec<char> = Vec::new();
-    let mut reading = None;
+    let mut kana = Vec::new();
     let mut aliases = Vec::new();
     for (at, c) in part.char_indices() {
         let opens = match c {
@@ -569,7 +569,7 @@ fn read_part(part: &str) -> Part {
                     let first = inside.split(['、', ',']).next().unwrap_or_default();
                     let first = clean_text(first);
                     if is_kana(&first) {
-                        reading.get_or_insert(first);
+                        kana.push(first);
                     } else if is_latin_name(&first) {
                         aliases.push(first);
                     }
@@ -588,6 +588,11 @@ fn read_part(part: &str) -> Part {
     if base.trim().is_empty() {
         base = note;
     }
+    // Chosen here, so that a word about the name never counts as a reading of it.
+    let name = tidy(&base)
+        .map(|name| clean_text(&name))
+        .unwrap_or_default();
+    let reading = kana.into_iter().find(|kana| is_reading_of(&name, kana));
     Part {
         base: base.trim().to_owned(),
         reading,
@@ -870,7 +875,13 @@ fn template(inner: &str, links: &mut Vec<String>) -> String {
         }
         // The first argument of `{{For2|description|page}}` describes the pages.
         "for2" => {
-            links.extend(values.iter().skip(1).map(|title| (*title).to_owned()));
+            for page in values.iter().skip(1) {
+                // A title, or a sentence with links in it.
+                match linked(page) {
+                    found if found.is_empty() => links.push((*page).to_owned()),
+                    found => links.extend(found),
+                }
+            }
             String::new()
         }
         _ => String::new(),
@@ -1000,6 +1011,17 @@ mod tests {
     }
 
     #[test]
+    fn a_word_in_parentheses_is_no_reading() {
+        let text = "== 登場人物 ==\n; 甲 / 乙 (アニメ)\n; 先輩細胞 (アニメ) (せんぱいさいぼう)\n";
+        let article = parse(text, Page::Work);
+        assert_eq!(names(&article), ["甲", "乙", "先輩細胞"]);
+        assert_eq!(
+            article.characters[2].reading.as_deref(),
+            Some("せんぱいさいぼう")
+        );
+    }
+
+    #[test]
     fn headings_that_only_sort_the_cast_are_no_groups() {
         for heading in [
             "主人公とその仲間たち",
@@ -1021,9 +1043,17 @@ mod tests {
     fn links_outside_character_sections_are_only_mentions() {
         let text = "{{Infobox|一覧=[[甲の登場人物]]}}\n詳しくは[[乙の登場人物|一覧]]。\n\\
                     == あらすじ ==\n{{See2|[[丙の登場人物]]}}\n\\
-                    [[Category:架空の人物]]\n== 登場人物 ==\n{{For2|詳しい説明|丁の登場人物}}\n{{See2|ほかは「[[己の登場人物#主要|一覧]]」を}}\n{{Main|戊 (架空の人物)}}\n";
+                    [[Category:架空の人物]]\n== 登場人物 ==\n{{For2|詳しい説明|丁の登場人物}}\n{{For2|派生|[[庚の登場人物]]と[[辛の登場人物]]}}\n{{See2|ほかは「[[己の登場人物#主要|一覧]]」を}}\n{{Main|戊 (架空の人物)}}\n";
         let article = parse(text, Page::Work);
-        assert_eq!(article.character_pages, ["丁の登場人物", "己の登場人物"]);
+        assert_eq!(
+            article.character_pages,
+            [
+                "丁の登場人物",
+                "庚の登場人物",
+                "辛の登場人物",
+                "己の登場人物"
+            ]
+        );
         assert_eq!(
             article.mentioned_pages,
             ["甲の登場人物", "乙の登場人物", "丙の登場人物"]

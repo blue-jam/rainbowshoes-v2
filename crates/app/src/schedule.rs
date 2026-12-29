@@ -198,12 +198,14 @@ mod tests {
     #[test]
     fn a_check_or_a_commit_waits_an_hour() {
         let now = Instant::now();
-        for mut schedule in [Schedule::default(), Schedule::default()] {
-            schedule.checked(now);
-            assert!(!schedule.may_check(now + CHECK_EVERY - Duration::from_secs(1)));
-            assert!(schedule.may_check(now + CHECK_EVERY));
-            schedule.finished(true, now);
-            assert!(schedule.may_check(now + CHECK_EVERY));
-        }
+        let early = now + CHECK_EVERY - Duration::from_secs(1);
+        let mut schedule = Schedule::default();
+        schedule.checked(now);
+        assert!(!schedule.may_check(early));
+        assert!(schedule.may_check(now + CHECK_EVERY));
+        let mut schedule = Schedule::default();
+        schedule.finished(true, now);
+        assert!(!schedule.may_check(early));
+        assert!(schedule.may_check(now + CHECK_EVERY));
     }
 }
