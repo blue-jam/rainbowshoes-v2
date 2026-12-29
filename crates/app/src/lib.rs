@@ -4,6 +4,7 @@ pub mod config;
 pub mod db;
 pub mod health;
 pub mod http;
+pub mod import;
 pub mod runtime;
 
 #[cfg(verus_only)]
