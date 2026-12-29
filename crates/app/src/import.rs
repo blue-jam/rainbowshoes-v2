@@ -171,8 +171,10 @@ pub open spec fn the_save_was_recorded(before: Seq<Step>, after: Seq<Step>, ok: 
     exactly_these_steps_ran(before, after, seq![Step::Saved(ok)])
 }
 
-// TRUSTED: planning stub. Returns a batch only when every request and page succeeded; tested
-// against stand-in servers.
+// TRUSTED: planning stub. Returns a batch only when every request and page succeeded, lists
+// Wikipedia's records before Wikidata's, and picks each primary work as plans/m1-masters.md says,
+// only among works that get a row. The `ensures` states none of this. Tested against stand-in
+// servers and fixtures, a character listed under a manga and an anime among them.
 #[verifier::external_body]
 pub async fn fetch_masters(importer: &mut Importer) -> (batch: Option<Batch>)
     ensures
