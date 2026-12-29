@@ -150,12 +150,17 @@ impl ShopClient {
         {
             return Ok(robots.clone());
         }
+        // Cleared by `get` once a turn is taken.
+        self.deferred = true;
         // The delay it asks for isn't known until it is read.
         let answer = self.get("/robots.txt", self.interval).await;
         let robots = match self.read_robots(answer).await {
             Ok(robots) => robots,
             Err(error) => {
-                self.back_off().await?;
+                // Without a turn nothing was asked, so there is nothing to rest from.
+                if !self.deferred {
+                    self.back_off().await?;
+                }
                 return Err(error);
             }
         };

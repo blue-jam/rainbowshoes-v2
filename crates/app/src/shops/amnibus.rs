@@ -153,6 +153,8 @@ pub fn work_page(html: &str, title: &str, page: u32) -> anyhow::Result<Listing> 
                     let (_, id) = href
                         .rsplit_once("/products/detail/")
                         .context("a card doesn't lead to a product")?;
+                    // Unlike the new arrivals, a card without an ID is a page read wrongly.
+                    ensure!(!id.is_empty(), "a card leads to no product");
                     card = Some(Card {
                         id: Some(digits(id)?),
                         ..Card::default()

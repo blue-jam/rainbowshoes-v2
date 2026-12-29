@@ -680,6 +680,7 @@ async fn a_work_listing_that_is_not_read_whole_saves_nothing(pool: PgPool) {
         ),
         work_listing(2, &[good.clone(), good.replace("¥ 990（税込）", "未定")]),
         work_listing(2, &[good.clone(), good.replace("/detail/1", "/list")]),
+        work_listing(1, &[good.replace("/detail/1\"", "/detail/\"")]),
         work_listing(2, &[good.clone(), good.replace("</a>", "")]),
         work_listing(2, &[]),
         // The status block is closed before the only paragraph, and the card has no price.
@@ -861,4 +862,26 @@ async fn a_forbidden_work_does_not_keep_the_others_waiting(pool: PgPool) {
     assert!(matches!(outcome, CrawlOutcome::FetchFailed));
     assert_eq!(next().await, None);
     assert_eq!(paths(&world), ["/robots.txt", "/products/list"]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_crawl_that_asks_nothing_delays_nothing(pool: PgPool) {
+    let (world, base) = serve().await;
+    store::stop(&pool, "amnibus", "test").await.unwrap();
+    let shop = Shop {
+        interval: Duration::from_secs(30),
+        ..shop(&base)
+    };
+    let mut crawler = Crawler::new(Db::from_pool(pool.clone()), shop).unwrap();
+    assert!(matches!(
+        crawl(&mut crawler).await,
+        CrawlOutcome::FetchFailed
+    ));
+    assert!(paths(&world).is_empty());
+    let due: bool =
+        sqlx::query_scalar("SELECT next_request_at <= clock_timestamp() FROM crawl_sites")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(due);
 }
