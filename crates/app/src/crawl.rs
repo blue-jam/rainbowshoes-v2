@@ -213,7 +213,7 @@ pub open spec fn are_the_work_names_of(names: Seq<Record>, snapshot: Snapshot) -
 }
 
 // TRUSTED: planning stub. To be: returns a page only when robots.txt allows the address, the host
-// rested long enough, the response arrived and every entry of its product list was read. A missing
+// rested at least 30 seconds (longer if robots.txt asks), the response arrived and every entry of its product list was read. A missing
 // or unreadable list, or one unreadable entry, gives None; a well-formed empty list gives a page
 // with no items.
 #[verifier::external_body]
