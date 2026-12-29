@@ -1,6 +1,6 @@
 # M2: クローラー(AMNIBUS)
 
-状態: **承認済み**(2026-12-30、利用者「この仕様を承認します」。Gemini と Claude のレビューは2回目で両方承認)。調査の根拠: [research/m2-crawler.md](../research/m2-crawler.md)、[research/m2-sites.md](../research/m2-sites.md)
+状態: **承認済み**(2026-12-30、利用者「この仕様を承認します」。Gemini と Claude のレビューは2回目で両方承認)。実装と証明は 2026-12-30。調査の根拠: [research/m2-crawler.md](../research/m2-crawler.md)、[research/m2-sites.md](../research/m2-sites.md)
 
 AMNIBUS の商品一覧を1ページ読み、商品の名前、価格、販売状況、作品を保存します。詳細ページは読みません。画像は取得しません。
 
@@ -97,14 +97,30 @@ Scenario: ページの構造が変わって商品が読めない
 | 201文字以上の名前の商品 | 保存しない(新着50件の最大は56文字) |
 | 抽出件数が急に0になったときの管理者への通知 | 記録とエラーログまで。通知の手段は M2 にはない |
 
+## 実装で決めたこと(2026-12-30)
+
+承認した仕様にない動作です。`requires`、`ensures`、テスト例は変えていません。
+
+| 項目 | 内容 |
+| --- | --- |
+| 読めたことの確認(作品の一覧) | 総件数とページ番号から決まる枚数(最大50)のカードがすべて読めなければ、取得失敗 |
+| 上限 | 新着の一覧は500件、1作品は100ページ、作品の呼び名は400文字まで。超えた呼び名は作品に使わない |
+| 1日の回数の配分 | 作品の一覧は、その日の残りの新着の回数(1時間に1回)と2回分を残して止まる |
+| 失敗した作品 | その日はもう読まない。robots.txt が読めないなど、ページを取得していない場合は、次も同じ作品を読む |
+| robots.txt が読めない | 間隔の20倍(10分)空ける。リダイレクトは追わない |
+| 確認画面の判定 | 202、WAF のヘッダー、または200以外か読めない応答の本文にある `captcha` などの語 |
+| 価格がないページ | 価格を空で書く |
+| 作品ごとの一覧の記録 | 新着の一覧にあった作品 ID と呼び名を、保存と同じトランザクションで `site_works` に書く |
+| 巡回の有効化 | `CRAWL_AMNIBUS=on` のときだけ(本番の compose で指定) |
+| 再開 | `worker resume-crawl`。手動の1回の取得は `worker crawl-arrivals` |
+
 ## 検査
 
-| 対象 | コマンド | 結果(2026-12-29) |
+| 対象 | コマンド | 結果(2026-12-30) |
 | --- | --- | --- |
-| domain | `cargo verus verify --fwd-verus-args-to roots --tests` | 61 件成功。`pdd_refute` 3件は Verus が拒否 |
-| app | `cargo verus verify --fwd-verus-args-to roots --lib --profile test` | 14 件成功。`pdd_refute` 1件は Verus が拒否 |
-| 仕様の変異テスト | `pdd-kit tool verus mutate --kind spec`(app は `--check` で上の app のコマンドを指定) | 生き残り 0(domain 44 件、app 53 件を検出) |
+| domain | `cargo verus verify --fwd-verus-args-to roots --tests` | 68 件成功。`pdd_refute` は Verus が拒否 |
+| app | `cargo verus verify --fwd-verus-args-to roots --lib --profile test` | 21 件成功。`pdd_refute` は Verus が拒否 |
+| trust gate | `.github/pdd-kit/trust-gate.mjs`(両クレート) | `trust account: justified` |
+| 証明の外 | `cargo test --workspace`(代わりの通販サイトと PostgreSQL) | 成功 |
 
-trust gate(CI の検査)は両クレートで通ります。そのために `crates/app/tests/` の3ファイルへ `use vstd::prelude::*;` を足しました。
-
-関数の本体はまだありません(`unimplemented!`)。テスト例の `cargo test` は、実装するまで失敗します。
+コードの変異テストで生き残るのは、証明の外の行(ログの条件、アダプタの戻り値、実行の記録)だけです。実サイトへの定期的な巡回は、まだ一度も動かしていません。
