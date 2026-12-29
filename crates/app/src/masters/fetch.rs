@@ -59,7 +59,7 @@ pub async fn fetch(client: &PoliteClient, sources: &Sources) -> anyhow::Result<M
     }
     for (title, works) in &lists {
         match found.lists.get(title) {
-            Some(list) => casts.push(Cast::new(title, works, list.clone())),
+            Some(list) => casts.push(Cast::of_list(title, works, &data, list.clone())),
             None => unreadable += 1,
         }
     }

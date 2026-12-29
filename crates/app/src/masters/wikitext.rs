@@ -79,7 +79,7 @@ pub fn parse(wikitext: &str, page: Page) -> Article {
         }
         for line in body.lines() {
             let Some(term) = term_of(line) else { continue };
-            for character in characters_in(term) {
+            for character in characters_in(&term) {
                 let member = name_key(&character.name);
                 let first_group_level = match page {
                     Page::Work => 3,
@@ -276,15 +276,40 @@ fn group_name(heading: &str) -> Option<String> {
     ((2..=MAX_TERM_CHARS).contains(&length) && !contains_any(&name, NOT_GROUPS)).then_some(name)
 }
 
-/// The term of a `; term : description` line.
-fn term_of(line: &str) -> Option<&str> {
+/// The term of a `; term : description` line. As the wiki renders it, the term ends at the first
+/// colon; a full-width one is read the same way.
+fn term_of(line: &str) -> Option<String> {
     let rest = line.trim_end().strip_prefix(';')?;
     if rest.starts_with([';', ':']) {
         return None;
     }
-    let end = rest.find(" :").unwrap_or(rest.len());
-    Some(rest[..end].trim())
+    // A colon inside parentheses is part of what they say about the name.
+    let term = split_outside_parentheses(rest, &[':', '：']).swap_remove(0);
+    Some(term.trim().to_owned())
 }
+
+/// Terms that are a role in general, or label a detail of the character above them.
+const NOT_NAMES: &[&str] = &[
+    "女子生徒",
+    "男子生徒",
+    "生徒",
+    "先生",
+    "その他",
+    "本名",
+    "英名",
+    "通称",
+    "旧姓",
+    "現名",
+    "芸名",
+    "字",
+    "演",
+    "覚醒",
+    "2次覚醒",
+    "必殺技",
+    "登場作品",
+    "コードネーム",
+    "ハンドルネーム",
+];
 
 struct Part {
     base: String,
@@ -334,7 +359,8 @@ fn character_of(part: Part) -> Option<Character> {
         || generic.iter().any(|suffix| name.ends_with(suffix))
         || name.starts_with(['「', '『', '第', '“', '"'])
         || name.ends_with('。')
-        || ["女子生徒", "男子生徒", "生徒", "先生", "その他"].contains(&name.as_str())
+        || NOT_NAMES.contains(&name.as_str())
+        || name.ends_with("声優")
     {
         return None;
     }
@@ -668,6 +694,28 @@ mod tests {
                 "山田太郎",
                 "山田花子"
             ]
+        );
+    }
+
+    #[test]
+    fn a_term_ends_at_its_colon_and_labels_are_not_names() {
+        let text = "\
+== 登場人物 ==
+; 星野 光:明るい主人公。
+; 月野 雫：転校生
+; 風間 翼（かざま つばさ、声：誰か）
+; 本名:山田
+; 英語版声優：Someone
+; 花田 咲:
+";
+        let article = parse(text, Page::Work);
+        assert_eq!(
+            names(&article),
+            ["星野 光", "月野 雫", "風間 翼", "花田 咲"]
+        );
+        assert_eq!(
+            article.characters[2].reading.as_deref(),
+            Some("かざま つばさ")
         );
     }
 

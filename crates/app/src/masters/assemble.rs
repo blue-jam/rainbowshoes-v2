@@ -1,6 +1,7 @@
 //! Turns what the sources said into entries, choosing each primary work as plans/m1-masters.md
 //! says.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::wikidata::{Wikidata, Work};
@@ -25,6 +26,28 @@ impl Cast {
             url: article_url(title),
             article,
         }
+    }
+
+    /// A character list that several works link to belongs to the one it is named after: the
+    /// longest work name the title starts with.
+    pub fn of_list(
+        title: &str,
+        works: &BTreeSet<String>,
+        data: &Wikidata,
+        article: Article,
+    ) -> Self {
+        let key = name_key(title);
+        let named = works
+            .iter()
+            .filter_map(|id| Some((id, name_key(&data.works.get(id)?.name))))
+            .filter(|(_, name)| !name.is_empty() && key.starts_with(name.as_str()))
+            .min_by_key(|(id, name)| (Reverse(name.len()), id.len(), id.as_str()))
+            .map(|(id, _)| id.clone());
+        let mut cast = Self::new(title, works, article);
+        if let Some(named) = named {
+            cast.work = named;
+        }
+        cast
     }
 }
 
@@ -461,6 +484,20 @@ mod tests {
             works: set(works),
             ..Character::default()
         }
+    }
+
+    #[test]
+    fn a_character_list_belongs_to_the_work_it_is_named_after() {
+        let data = data(vec![
+            ("Q2", work("星の海 劇場版", false, &[])),
+            ("Q30", work("星", true, &[])),
+            ("Q31", work("星の海", true, &[])),
+        ]);
+        let works = set(&["Q2", "Q30", "Q31"]);
+        let owner = |title| Cast::of_list(title, &works, &data, Article::default()).work;
+        assert_eq!(owner("星の海の登場人物"), "Q31");
+        assert_eq!(owner("星の登場人物"), "Q30");
+        assert_eq!(owner("別の一覧"), "Q2");
     }
 
     #[test]
