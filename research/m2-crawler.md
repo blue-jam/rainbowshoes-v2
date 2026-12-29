@@ -77,3 +77,18 @@ robots.txt、`/products/list`、`/products/title/2151?page=1` を1回ずつ、30
 | 通常のページ | `captcha`、`challenge-platform`、`awswaf`、`Just a moment` の語はない |
 
 未確認: 状態の表記がないカードの有無、BOX の価格の表示、在庫切れなど `PRE_ORDER` 以外の表示、`itemCard` を使う別の欄(おすすめなど)の有無。状態の表記がないカードが実際にあると、その作品の一覧は取得失敗になる。
+
+## Proof strategy
+
+巡回1回の流れは `crawl_page` で証明し、状態と作品の決め方は `status_of_sign` と `choose_work` で証明する。外への操作は `external_body` のアダプタに閉じ込め、ゴースト値の操作の記録で順序と回数を述べる。アダプタの中身は結合テストで確かめる。計画は [plans/m2-crawler.md](../plans/m2-crawler.md)。
+
+## 検査の記録
+
+| 対象 | コマンド | 結果(2026-12-30) |
+| --- | --- | --- |
+| domain | `cargo verus verify --fwd-verus-args-to roots --tests` | 68 件成功。`pdd_refute` は Verus が拒否 |
+| app | `cargo verus verify --fwd-verus-args-to roots --lib --profile test` | 21 件成功。`pdd_refute` は Verus が拒否 |
+| trust gate | `.github/pdd-kit/trust-gate.mjs`(両クレート) | `trust account: justified` |
+| 証明の外 | `cargo test --workspace`(代わりの通販サイトと PostgreSQL) | 成功 |
+
+検証したファイル(両クレートの `crawl.rs`)の変異テストで生き残るのは、テスト例の引数と、ログの条件、実行の記録のうち動作が変わらない2行だけです。アダプタの戻り値などは結合テストが捕まえます。実サイトへの定期的な巡回は、まだ一度も動かしていません。
