@@ -1,6 +1,6 @@
 # M2: クローラー(AMNIBUS)
 
-状態: **レビュー中**(実装は未着手)。調査の根拠: [research/m2-crawler.md](../research/m2-crawler.md)、[research/m2-sites.md](../research/m2-sites.md)
+状態: **承認待ち**(Gemini と Claude のレビューは2回目で両方承認。実装は未着手)。調査の根拠: [research/m2-crawler.md](../research/m2-crawler.md)、[research/m2-sites.md](../research/m2-sites.md)
 
 AMNIBUS の商品一覧を1ページ読み、商品の名前、価格、販売状況、作品を保存します。詳細ページは読みません。画像は取得しません。
 
@@ -78,14 +78,14 @@ Scenario: ページの構造が変わって商品が読めない
 
 ## 証明せずに信頼すること
 
-`ensures` が述べるのは、操作の記録と、返す値がページやスナップショットの内容と同じことだけです。下の表の内容はテストで確かめます。
+`ensures` が述べるのは、操作の記録、返す値がページやスナップショットの内容と同じこと、保存済みの販売ページのキーが重ならないことだけです。下の表の内容はテストで確かめます。
 
 | 前提 | 関数 | 確認方法 |
 | --- | --- | --- |
 | robots.txt が許すページだけを、間隔を空けて取得する。HTML と JSON を正しく読み、一覧がないか項目が1件でも読めなければ失敗にする | `fetch_page` | 代わりのサーバーと、自作の HTML |
-| 読んだ商品を順に写し、キーはサイト名 `amnibus` と商品 ID にする(保存済みのキーも同じ形)。名前と呼び名は NFKC でそろえ、「」『』の中も候補にする | `listed_items` | 自作の HTML |
+| 読んだ商品を順に写し、キーはサイト名 `amnibus` と商品 ID にする(保存済みのキーも同じ形)。商品の呼び名は、M1 の作品名と同じ正規化(NFKC、制御文字の除去、空白の統一)をかけ、「」『』の中も候補にする | `listed_items` | 自作の HTML |
 | 1つのトランザクションで読む。販売ページは(サイト、商品 ID)の一意制約で重ならない | `begin_crawl`、`offer_keys`、`work_names` | PostgreSQL の結合テスト |
-| 価格と URL を書く。初回の登録日時と、付いた作品を残す。削除しない。不明の件数をログに出す。コミットを確認してから true を返す。COMMIT の応答が失われた場合は、「保存失敗」でも保存されていることがある | `save_page` | PostgreSQL の結合テスト |
+| 価格と URL を書く。初回の登録日時を残す。作品が空のときは、付いている作品を残す。削除しない。不明の件数をログに出す。コミットを確認してから true を返す。COMMIT の応答が失われた場合は、「保存失敗」でも保存されていることがある | `save_page` | PostgreSQL の結合テスト |
 
 ## 保証しないこと
 
@@ -103,7 +103,7 @@ Scenario: ページの構造が変わって商品が読めない
 | --- | --- | --- |
 | domain | `cargo verus verify --fwd-verus-args-to roots --tests` | 61 件成功。`pdd_refute` 3件は Verus が拒否 |
 | app | `cargo verus verify --fwd-verus-args-to roots --lib --profile test` | 14 件成功。`pdd_refute` 1件は Verus が拒否 |
-| 仕様の変異テスト | `pdd-kit tool verus mutate --kind spec` | 生き残り 0(domain 44 件、app 53 件を検出) |
+| 仕様の変異テスト | `pdd-kit tool verus mutate --kind spec`(app は `--check` で上の app のコマンドを指定) | 生き残り 0(domain 44 件、app 53 件を検出) |
 
 trust gate(CI の検査)は両クレートで通ります。そのために `crates/app/tests/` の3ファイルへ `use vstd::prelude::*;` を足しました。
 

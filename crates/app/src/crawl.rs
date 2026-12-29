@@ -225,7 +225,8 @@ pub async fn fetch_page(crawler: &mut Crawler) -> (page: Option<Page>)
 }
 
 // TRUSTED: planning stub. To be: copies the products read from the page, in order, each keyed by
-// the scope "amnibus" and the site's product ID.
+// the scope "amnibus" and the site's product ID. Work labels are normalized as M1 normalizes work
+// names (masters/mod.rs).
 #[verifier::external_body]
 pub fn listed_items(page: &Page) -> (items: Vec<Listed>)
     ensures
@@ -266,7 +267,7 @@ pub fn work_names(snapshot: &Snapshot) -> (names: Vec<Record>)
 }
 
 // TRUSTED: planning stub. To be: writes the changes with their statuses, works, prices and
-// addresses in the snapshot's transaction, keeps the first-registered time and a known work,
+// addresses in the snapshot's transaction, keeps the first-registered time, keeps a known work when the new one is empty,
 // deletes nothing, logs how many statuses are unknown (also when zero), and returns true only after
 // the commit was confirmed; false after a lost answer to COMMIT leaves the outcome unknown.
 #[verifier::external_body]
