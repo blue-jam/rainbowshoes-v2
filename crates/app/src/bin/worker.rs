@@ -121,7 +121,7 @@ async fn run(db: Db, sources: Sources, crawl_amnibus: bool) -> anyhow::Result<()
     let client = PoliteClient::new(PAUSE)?;
     let mut import: Option<JoinHandle<Option<bool>>> = None;
     tracing::info!(crawl_amnibus, "Crawling is configured");
-    let crawl = crawl_amnibus.then(|| tokio::spawn(crawl_loop(db.clone())));
+    let mut crawl = crawl_amnibus.then(|| tokio::spawn(crawl_loop(db.clone())));
     loop {
         tokio::select! {
             () = &mut shutdown => {
@@ -141,6 +141,12 @@ async fn run(db: Db, sources: Sources, crawl_amnibus: bool) -> anyhow::Result<()
             continue;
         }
         tokio::fs::write(HEARTBEAT, b"").await?;
+        // The crawl runs until it is aborted, so a finished one has panicked or not started. The
+        // pace is in the database, so starting it again asks no sooner.
+        if let Some(task) = crawl.as_mut().filter(|task| task.is_finished()) {
+            tracing::error!("The crawl stopped; starting it again");
+            *task = tokio::spawn(crawl_loop(db.clone()));
+        }
         if let Some(task) = import.take_if(|task| task.is_finished()) {
             // A task that panicked counts as a failure; the panic is already on stderr.
             match task.await.unwrap_or(Some(false)) {

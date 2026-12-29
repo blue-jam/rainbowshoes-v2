@@ -15,6 +15,15 @@ pub const BASE_URL: &str = "https://amnibus.com";
 /// How many products one page of a work's listing holds.
 pub const PAGE_SIZE: u32 = 50;
 
+/// The most entries one page is read with.
+const MOST_ENTRIES: usize = 500;
+/// A longer work classification or ID list names no work and no listing. A work's name holds 200
+/// characters at most, and the classification adds words around it.
+const LONGEST_TITLE: usize = 400;
+const LONGEST_IDS: usize = 200;
+/// The most quoted names one classification gives.
+const MOST_QUOTES: usize = 8;
+
 /// The address people see for a product.
 pub fn product_url(id: &str) -> String {
     format!("{BASE_URL}/products/detail/{id}")
@@ -34,6 +43,7 @@ pub fn new_arrivals(html: &str) -> anyhow::Result<Listing> {
     let list = list.context("the page has no list of new arrivals")?;
     let entries: Vec<Value> =
         serde_json::from_str(&list).context("the list is not a JSON array")?;
+    ensure!(entries.len() <= MOST_ENTRIES, "the list is too long");
     let items = entries
         .iter()
         .enumerate()
@@ -72,8 +82,10 @@ fn arrival(entry: &Value) -> anyhow::Result<Item> {
                 .context("the price is not a number of yen")?,
         ),
     };
-    let title = optional_text(&entry["artworkTitle"])?;
-    let title_ids = optional_text(&entry["artworkTitleIds"])?;
+    let title = optional_text(&entry["artworkTitle"])?
+        .filter(|title| title.chars().count() <= LONGEST_TITLE);
+    let title_ids =
+        optional_text(&entry["artworkTitleIds"])?.filter(|ids| ids.len() <= LONGEST_IDS);
     let work = match (&title, title_ids) {
         (Some(title), Some(title_ids)) if is_id_list(&title_ids) => Some(SiteWork {
             title_ids,
@@ -183,10 +195,13 @@ pub fn work_page(html: &str, title: &str, page: u32) -> anyhow::Result<Listing> 
     }
     ensure!(card.is_none(), "the page ends inside a card");
     let total: u32 = total.context("the page doesn't say how many products there are")?;
+    // A product that isn't laid out as a card would otherwise be left out without a word.
     let before = page.saturating_sub(1).saturating_mul(PAGE_SIZE);
+    let expected = total.saturating_sub(before).min(PAGE_SIZE);
     ensure!(
-        total <= before || !items.is_empty(),
-        "the page shows none of the {total} products"
+        u32::try_from(items.len()) == Ok(expected),
+        "the page shows {} of the {expected} products it should",
+        items.len()
     );
     Ok(Listing {
         items,
@@ -217,6 +232,9 @@ fn listed_card(card: Card, labels: &[String]) -> anyhow::Result<Item> {
 /// The work classification as it may name a work: whole, and what it quotes in 「」 or 『』.
 pub fn work_labels(title: &str) -> Vec<String> {
     let whole = clean_text(title);
+    if whole.chars().count() > LONGEST_TITLE {
+        return Vec::new();
+    }
     let mut labels = vec![whole.clone()];
     for (open, close) in [('「', '」'), ('『', '』')] {
         let mut rest = whole.as_str();
@@ -226,6 +244,9 @@ pub fn work_labels(title: &str) -> Vec<String> {
             };
             labels.push(quoted.trim().to_owned());
             rest = after;
+            if labels.len() > MOST_QUOTES {
+                break;
+            }
         }
     }
     labels.retain(|label| !label.is_empty());

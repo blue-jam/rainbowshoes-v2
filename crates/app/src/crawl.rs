@@ -317,8 +317,9 @@ pub fn work_names(snapshot: &Snapshot) -> (names: Vec<Record>)
 }
 
 // TRUSTED: writes the changes with their statuses, works, prices and addresses in the snapshot's
-// transaction, keeps the first-registered time, keeps a known work or price when the new one is
-// empty, deletes nothing, logs how many statuses are unknown (also when zero), and returns true
+// transaction, keeps the first-registered time, keeps a known work when the new one is
+// empty, deletes nothing, notes the work
+// listings the page names, logs how many statuses are unknown (also when zero), and returns true
 // only after the commit was confirmed; false after a lost answer to COMMIT leaves the outcome
 // unknown (shops/store.rs). Tested on PostgreSQL in tests/crawl.rs.
 #[verifier::external_body]
@@ -608,7 +609,7 @@ pub async fn run_crawl(crawler: &mut Crawler, target: Target) -> anyhow::Result<
         &crawler.target,
         name,
         crawler.read,
-        read,
+        (!crawler.client.deferred()).then_some(read),
     )
     .await;
     match recorded {

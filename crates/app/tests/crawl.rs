@@ -304,7 +304,7 @@ async fn a_later_crawl_updates_offers_and_deletes_nothing(pool: PgPool) {
     assert_eq!(
         offers(&pool).await,
         [
-            row("1", "缶バッジ(改)", Some("Q1"), Some(1100), "on_sale"),
+            row("1", "缶バッジ(改)", Some("Q1"), None, "on_sale"),
             row("2", "タオル", Some("Q1"), Some(1100), "on_sale"),
             row("3", "時計", Some("Q1"), Some(1100), "on_sale"),
         ]
@@ -677,6 +677,16 @@ async fn a_work_listing_that_is_not_read_whole_saves_nothing(pool: PgPool) {
         work_listing(2, &[good.clone(), good.replace("/detail/1", "/list")]),
         work_listing(2, &[good.clone(), good.replace("</a>", "")]),
         work_listing(2, &[]),
+        work_listing(2, std::slice::from_ref(&good)),
+        work_listing(0, std::slice::from_ref(&good)),
+        work_listing(
+            2,
+            &[
+                good.clone(),
+                good.replace("<a href", "<div href")
+                    .replace("</a>", "</div>"),
+            ],
+        ),
         format!("<div class=\"itemCards\">{good}</div>"),
     ] {
         put(&world, "/products/title/7?page=1", StatusCode::OK, &page);
@@ -692,4 +702,73 @@ async fn a_work_listing_that_is_not_read_whole_saves_nothing(pool: PgPool) {
     let outcome = run_crawl(&mut crawler, target).await.unwrap();
     assert!(matches!(outcome, CrawlOutcome::NoItems));
     assert_eq!(count(&pool, "offers").await, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_page_that_asks_for_a_person_stops_the_crawl_wherever_it_comes(pool: PgPool) {
+    let (world, base) = serve().await;
+    let challenge = "<html><title>Just a moment...</title></html>";
+    for (path, status) in [
+        ("/robots.txt", StatusCode::OK),
+        ("/robots.txt", StatusCode::SERVICE_UNAVAILABLE),
+        ("/products/list", StatusCode::SERVICE_UNAVAILABLE),
+    ] {
+        put(&world, "/robots.txt", StatusCode::OK, "User-agent: *\n");
+        put(&world, path, status, challenge);
+        let outcome = crawl(&mut crawler(&pool, &base)).await;
+        assert!(matches!(outcome, CrawlOutcome::FetchFailed));
+        assert!(stopped(&pool).await, "{path} {status}");
+        assert!(store::resume(&pool, "amnibus").await.unwrap());
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_work_is_not_visited_until_its_page_is_asked_for(pool: PgPool) {
+    let (world, base) = serve().await;
+    let listed = [entry(1, "缶バッジ", "IN_STOCK", "星の漫画")];
+    put(&world, "/products/list", StatusCode::OK, &arrivals(&listed));
+    assert!(matches!(
+        crawl(&mut crawler(&pool, &base)).await,
+        CrawlOutcome::Committed
+    ));
+    let next = || async { store::next_target(&pool, "amnibus", 1_000).await.unwrap() };
+    let target = next().await.unwrap();
+    put(&world, "/robots.txt", StatusCode::SERVICE_UNAVAILABLE, "");
+    let outcome = run_crawl(&mut crawler(&pool, &base), target.clone())
+        .await
+        .unwrap();
+    assert!(matches!(outcome, CrawlOutcome::FetchFailed));
+    assert_eq!(next().await, Some(target));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_works_leave_the_new_arrivals_their_requests(pool: PgPool) {
+    let (world, base) = serve().await;
+    let listed = [entry(1, "缶バッジ", "IN_STOCK", "星の漫画")];
+    put(&world, "/products/list", StatusCode::OK, &arrivals(&listed));
+    assert!(matches!(
+        crawl(&mut crawler(&pool, &base)).await,
+        CrawlOutcome::Committed
+    ));
+    // Between 3 and 26 requests are kept for the rest of the day.
+    let next = || async { store::next_target(&pool, "amnibus", 100).await.unwrap() };
+    let used = |requests: i32| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("UPDATE crawl_sites SET requests = $1")
+                .bind(requests)
+                .execute(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    used(73).await;
+    assert!(matches!(next().await, Some(Target::Work { .. })));
+    used(97).await;
+    assert_eq!(next().await, None);
+    sqlx::query("UPDATE crawl_runs SET started_at = started_at - interval '1 hour'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(next().await, Some(Target::NewArrivals));
 }

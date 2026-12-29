@@ -20,6 +20,8 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 const LARGEST: usize = 10 * 1024 * 1024;
 /// How long one reading of robots.txt is used.
 const ROBOTS_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+/// After robots.txt couldn't be read, the shop is left alone for this many intervals.
+const BACKOFF: u32 = 20;
 /// Words of a page that asks for a person instead of showing a listing.
 const CHALLENGES: [&str; 4] = [
     "captcha",
@@ -48,6 +50,7 @@ pub struct ShopClient {
     interval: Duration,
     limit: i32,
     robots: Option<(Robots, Instant)>,
+    deferred: bool,
 }
 
 impl ShopClient {
@@ -76,19 +79,27 @@ impl ShopClient {
             interval,
             limit,
             robots: None,
+            deferred: false,
         })
+    }
+
+    /// Whether the last page wasn't asked for because the shop couldn't be asked at all: its
+    /// listing is still to be visited.
+    pub fn deferred(&self) -> bool {
+        self.deferred
     }
 
     /// The page at `path`, if robots.txt allows it and the shop gives it.
     pub async fn page(&mut self, path: &str) -> anyhow::Result<String> {
+        self.deferred = true;
         let robots = self.robots().await?;
         ensure!(robots.allows(path), "robots.txt forbids {path}");
+        self.deferred = false;
         let answer = self.get(path, self.interval.max(robots.delay)).await?;
-        ensure!(
-            answer.status == StatusCode::OK,
-            "{path} answered {}",
-            answer.status
-        );
+        if answer.status != StatusCode::OK {
+            self.check_challenge(&answer.body).await?;
+            bail!("{path} answered {}", answer.status);
+        }
         Ok(answer.body)
     }
 
@@ -109,11 +120,15 @@ impl ShopClient {
             return Ok(robots.clone());
         }
         // The delay it asks for isn't known until it is read.
-        let answer = self.get("/robots.txt", self.interval).await?;
-        let robots = match answer.status {
-            StatusCode::OK => Robots::parse(&answer.body),
-            StatusCode::NOT_FOUND | StatusCode::GONE => Robots::default(),
-            status => bail!("robots.txt answered {status}"),
+        let answer = self.get("/robots.txt", self.interval).await;
+        let robots = match self.read_robots(answer).await {
+            Ok(robots) => robots,
+            Err(error) => {
+                store::rest(&self.pool, self.site, self.interval * BACKOFF)
+                    .await
+                    .context("recording the pace failed")?;
+                return Err(error);
+            }
         };
         // The next request waits as long as this answer asks.
         store::rest(&self.pool, self.site, self.interval.max(robots.delay))
@@ -121,6 +136,22 @@ impl ShopClient {
             .context("recording the pace failed")?;
         self.robots = Some((robots.clone(), Instant::now()));
         Ok(robots)
+    }
+
+    /// A page in place of robots.txt says nothing about what is allowed.
+    async fn read_robots(&self, answer: anyhow::Result<Answer>) -> anyhow::Result<Robots> {
+        let answer = answer?;
+        let is_page = answer.body.trim_start().starts_with('<');
+        match answer.status {
+            StatusCode::NOT_FOUND | StatusCode::GONE => Ok(Robots::default()),
+            StatusCode::OK if !is_page => Ok(Robots::parse(&answer.body)),
+            status => {
+                if is_page {
+                    self.check_challenge(&answer.body).await?;
+                }
+                bail!("robots.txt answered {status} without rules")
+            }
+        }
     }
 
     /// One request, after waiting for its turn. `rest` is how long the shop is left alone after
@@ -139,15 +170,16 @@ impl ShopClient {
             }
         }
         let answer = self.send(path).await;
+        // A refusal is recorded before anything else can fail.
+        if let Ok(Sent::Refused(reason)) = &answer {
+            self.stop(reason).await?;
+        }
         store::rest(&self.pool, self.site, rest)
             .await
             .context("recording the pace failed")?;
         match answer? {
             Sent::Answered(answer) => Ok(answer),
-            Sent::Refused(reason) => {
-                self.stop(&reason).await?;
-                bail!("the shop refused: {reason}")
-            }
+            Sent::Refused(reason) => bail!("the shop refused: {reason}"),
         }
     }
 
@@ -183,7 +215,7 @@ impl ShopClient {
         }
         Ok(Sent::Answered(Answer {
             status,
-            body: String::from_utf8_lossy(&body).into_owned(),
+            body: String::from_utf8(body).with_context(|| format!("{url} is not UTF-8"))?,
         }))
     }
 

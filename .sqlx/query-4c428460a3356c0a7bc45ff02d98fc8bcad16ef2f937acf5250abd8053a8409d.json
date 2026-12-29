@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH offer AS (\n             UPDATE offers SET url = $3, price = $4, status = $5,\n                               updated_at = now()\n             WHERE site = $1 AND site_product_id = $2\n             RETURNING product_id\n         )\n         UPDATE products p\n         SET name = $6,\n             work_id = COALESCE((SELECT id FROM works WHERE wikidata_id = $7), p.work_id),\n             updated_at = now()\n         FROM offer WHERE p.id = offer.product_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4c428460a3356c0a7bc45ff02d98fc8bcad16ef2f937acf5250abd8053a8409d"
+}

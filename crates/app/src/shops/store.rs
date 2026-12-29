@@ -16,6 +16,11 @@ const CRAWL_LOCK: i64 = 0x5261_696e_6372_6177;
 const ARRIVALS_EVERY: Duration = Duration::from_secs(60 * 60);
 /// The shortest time between two visits of the listing of one work.
 const WORK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// The most pages of one work that a visit reads, so that no listing keeps the others waiting.
+const MOST_PAGES: u32 = 100;
+/// Requests of a day that the works leave over, beside one an hour for the new arrivals: the
+/// readings of robots.txt.
+const SPARE: i32 = 2;
 
 /// Whether a request may be sent now.
 #[derive(Debug, PartialEq, Eq)]
@@ -31,6 +36,12 @@ struct StateRow {
     stopped: bool,
     spent: bool,
     wait: f64,
+}
+
+struct TodayRow {
+    stopped: bool,
+    requests: i32,
+    hour: i32,
 }
 
 struct WorkRow {
@@ -119,17 +130,18 @@ pub async fn resume(pool: &PgPool, site: &str) -> sqlx::Result<bool> {
 /// The listing to read now, if any: the new arrivals once an hour, and in between the pages of
 /// the works, one work after another, the one visited longest ago first.
 pub async fn next_target(pool: &PgPool, site: &str, limit: i32) -> sqlx::Result<Option<Target>> {
-    let may = sqlx::query_scalar!(
-        r#"SELECT stopped_at IS NULL
-                  AND (day IS DISTINCT FROM (now() AT TIME ZONE 'Asia/Tokyo')::date
-                       OR requests < $2) AS "may!"
+    let today = sqlx::query_as!(
+        TodayRow,
+        r#"SELECT stopped_at IS NOT NULL AS "stopped!",
+                  CASE WHEN day = (now() AT TIME ZONE 'Asia/Tokyo')::date
+                       THEN requests ELSE 0 END AS "requests!",
+                  EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Tokyo')::int AS "hour!"
            FROM crawl_sites WHERE site = $1"#,
         site,
-        limit,
     )
     .fetch_one(pool)
     .await?;
-    if !may {
+    if today.stopped || today.requests >= limit {
         return Ok(None);
     }
     let arrivals_read = sqlx::query_scalar!(
@@ -145,6 +157,10 @@ pub async fn next_target(pool: &PgPool, site: &str, limit: i32) -> sqlx::Result<
     .await?;
     if !arrivals_read {
         return Ok(Some(Target::NewArrivals));
+    }
+    // The rest of the day's new arrivals keep their requests.
+    if today.requests >= limit - (24 - today.hour) - SPARE {
+        return Ok(None);
     }
     // A visit under way is finished first.
     let work = sqlx::query_as!(
@@ -167,39 +183,28 @@ pub async fn next_target(pool: &PgPool, site: &str, limit: i32) -> sqlx::Result<
     }))
 }
 
-/// Records that a page is about to be read. The first page of a work starts its visit, so that a
-/// visit that fails is not tried again until the next day.
+/// Records that a page is about to be read.
 pub async fn record_start(pool: &PgPool, site: &str, target: &Target) -> sqlx::Result<i64> {
-    let mut transaction = pool.begin().await?;
     let (title_ids, page) = match target {
         Target::NewArrivals => (None, 1),
         Target::Work {
             title_ids, page, ..
         } => (Some(title_ids.as_str()), i32::try_from(*page).unwrap_or(1)),
     };
-    if let (Some(title_ids), 1) = (title_ids, page) {
-        sqlx::query!(
-            "UPDATE site_works SET cycle_started_at = now() WHERE site = $1 AND title_ids = $2",
-            site,
-            title_ids,
-        )
-        .execute(&mut *transaction)
-        .await?;
-    }
-    let id = sqlx::query_scalar!(
+    sqlx::query_scalar!(
         "INSERT INTO crawl_runs (site, title_ids, page) VALUES ($1, $2, $3) RETURNING id",
         site,
         title_ids,
         page,
     )
-    .fetch_one(&mut *transaction)
-    .await?;
-    transaction.commit().await?;
-    Ok(id)
+    .fetch_one(pool)
+    .await
 }
 
 /// Records how a run ended, and which page of the work comes next: the next one while there are
-/// more products and the page was read, the first one (tomorrow) otherwise.
+/// more products and the page was read, the first one (tomorrow) otherwise. A visit that fails is
+/// not tried again until the next day. `read` is `None` when the run never asked for
+/// the page, which leaves the work as it was.
 pub async fn record_finish(
     pool: &PgPool,
     run: i64,
@@ -207,7 +212,7 @@ pub async fn record_finish(
     target: &Target,
     outcome: &str,
     listing: Option<(usize, Option<u32>)>,
-    read: bool,
+    read: Option<bool>,
 ) -> sqlx::Result<()> {
     let mut transaction = pool.begin().await?;
     let items = listing.map(|(items, _)| i32::try_from(items).unwrap_or(i32::MAX));
@@ -223,9 +228,23 @@ pub async fn record_finish(
     if let Target::Work {
         title_ids, page, ..
     } = target
+        && let Some(read) = read
     {
+        // The first page starts the visit.
+        if *page == 1 {
+            sqlx::query!(
+                "UPDATE site_works
+                 SET cycle_started_at = (SELECT started_at FROM crawl_runs WHERE id = $3)
+                 WHERE site = $1 AND title_ids = $2",
+                site,
+                title_ids,
+                run,
+            )
+            .execute(&mut *transaction)
+            .await?;
+        }
         let total = listing.and_then(|(_, total)| total).unwrap_or(0);
-        let more = read && total > page.saturating_mul(PAGE_SIZE);
+        let more = read && total > page.saturating_mul(PAGE_SIZE) && *page < MOST_PAGES;
         let next = if more { page.saturating_add(1) } else { 1 };
         sqlx::query!(
             "UPDATE site_works SET next_page = $3 WHERE site = $1 AND title_ids = $2",
@@ -389,7 +408,7 @@ async fn insert(
 }
 
 /// The first-registered time is left alone, and so is a work the product already has when this
-/// page names none. A price the page doesn't show is left alone too.
+/// page names none.
 async fn update(
     transaction: &mut Transaction<'static, Postgres>,
     key: &MasterKey,
@@ -399,7 +418,7 @@ async fn update(
 ) -> anyhow::Result<()> {
     let done = sqlx::query!(
         "WITH offer AS (
-             UPDATE offers SET url = $3, price = COALESCE($4, price), status = $5,
+             UPDATE offers SET url = $3, price = $4, status = $5,
                                updated_at = now()
              WHERE site = $1 AND site_product_id = $2
              RETURNING product_id

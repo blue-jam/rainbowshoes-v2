@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE site_works\n                 SET cycle_started_at = (SELECT started_at FROM crawl_runs WHERE id = $3)\n                 WHERE site = $1 AND title_ids = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e4845420109ec561ff1f87094530bbcb7ec7e5f6a4a23c065dcf151acbdef1d7"
+}
