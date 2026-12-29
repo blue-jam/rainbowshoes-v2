@@ -10,8 +10,6 @@
 - `ghcr.io/blue-jam/rainbowshoes-v2-web`
 - `ghcr.io/blue-jam/rainbowshoes-v2-opensearch`
 
-GitHub の各パッケージの **Package settings → Change visibility** で **Public** にします(非公開のままにする場合は、サーバーで `docker login ghcr.io` が必要です)。
-
 ## 1. サーバーの準備(一度だけ)
 
 サーバーにログインして実行します。OpenSearch の起動に必要です。
@@ -36,6 +34,7 @@ free -h                   # available が 6GB 以上あることを確認
 1. プロジェクトと環境を選び、**+ New** → **Public Repository** で `https://github.com/blue-jam/rainbowshoes-v2` を指定する。
 2. **General → Build pipeline** の **Build strategy** を **Compose** にする。
 3. **Base Directory** は `/`、**Docker Compose Location** は `/deploy/compose.yaml`。
+   この指定を忘れると、リポジトリ直下の開発用 `compose.yaml` が読まれ、本番のサービスは起動しません。
 4. 環境変数 `POSTGRES_PASSWORD` を設定する。値は `openssl rand -hex 32` で作る(接続 URL に入るので、英数字だけにする)。
 5. **Domains → Add domain** で次の2つを追加する。
 
