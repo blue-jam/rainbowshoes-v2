@@ -437,6 +437,11 @@ async fn a_refusal_stops_the_crawl_until_a_person_resumes_it(pool: PgPool) {
             StatusCode::OK,
             "<title>Just a moment...</title><div class=\"captcha\">",
         ),
+        (StatusCode::OK, "<div>Please solve the reCAPTCHA</div>"),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "<script src=\"/cdn-cgi/challenge-platform/x.js\"></script>",
+        ),
     ] {
         put(&world, "/products/list", status, body);
         let mut crawler = crawler(&pool, &base);
@@ -591,7 +596,7 @@ async fn works_are_visited_page_by_page_and_once_a_day(pool: PgPool) {
     let last = [card(
         51,
         "タオル &amp; 時計",
-        &["¥ 18,975（税込）", "¥ 1,650（税込）"],
+        &["BOX(10個入) ¥ 18,975（税込）", "¥ 1,650（税込）"],
         "残りわずか",
     )];
     put(
@@ -677,6 +682,13 @@ async fn a_work_listing_that_is_not_read_whole_saves_nothing(pool: PgPool) {
         work_listing(2, &[good.clone(), good.replace("/detail/1", "/list")]),
         work_listing(2, &[good.clone(), good.replace("</a>", "")]),
         work_listing(2, &[]),
+        // The status block is closed before the only paragraph, and the card has no price.
+        work_listing(
+            1,
+            &[good.replace("<p>在庫あり</p></div>", "</div><p>予約特典つき</p>")],
+        ),
+        work_listing(1, &[card(1, "缶バッジ", &[], "在庫あり")]),
+        work_listing(1, &[card(1, "缶バッジ", &["10個入"], "在庫あり")]),
         work_listing(2, std::slice::from_ref(&good)),
         work_listing(0, std::slice::from_ref(&good)),
         work_listing(

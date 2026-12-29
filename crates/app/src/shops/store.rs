@@ -59,7 +59,8 @@ pub async fn claim(pool: &PgPool, site: &str, hold: Duration, limit: i32) -> sql
                              THEN requests + 1 ELSE 1 END,
              day = (now() AT TIME ZONE 'Asia/Tokyo')::date
          WHERE site = $1 AND stopped_at IS NULL AND next_request_at <= clock_timestamp()
-           AND (day IS DISTINCT FROM (now() AT TIME ZONE 'Asia/Tokyo')::date OR requests < $3)",
+           AND CASE WHEN day = (now() AT TIME ZONE 'Asia/Tokyo')::date
+                    THEN requests ELSE 0 END < $3",
         site,
         hold.as_secs_f64(),
         limit,

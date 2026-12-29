@@ -168,6 +168,10 @@ pub fn work_page(html: &str, title: &str, page: u32) -> anyhow::Result<Listing> 
                 }
             }
             Token::EndTag(tag) => {
+                // A status is read only from inside its own block.
+                if tag.name.as_slice() == b"div" {
+                    in_status = false;
+                }
                 if let Some((kind, _, collected)) =
                     field.take_if(|(_, end, _)| tag.name.as_slice() == end.as_bytes())
                 {
@@ -210,13 +214,15 @@ pub fn work_page(html: &str, title: &str, page: u32) -> anyhow::Result<Listing> 
 }
 
 fn listed_card(card: Card, labels: &[String]) -> anyhow::Result<Item> {
+    // A card without a price would erase the one already saved.
     let price = card
         .prices
         .iter()
         .map(|price| yen(price))
         .collect::<anyhow::Result<Vec<_>>>()?
         .into_iter()
-        .min();
+        .min()
+        .context("there is no price")?;
     Ok(Item {
         id: card.id.context("there is no ID")?,
         name: text(&card.name.context("there is no name")?)?,
@@ -224,7 +230,7 @@ fn listed_card(card: Card, labels: &[String]) -> anyhow::Result<Item> {
             label: text(&card.status.context("there is no status")?)?,
         },
         labels: labels.to_vec(),
-        price,
+        price: Some(price),
         work: None,
     })
 }
@@ -254,11 +260,14 @@ pub fn work_labels(title: &str) -> Vec<String> {
     labels
 }
 
-/// The digits of a price such as "¥ 18,975（税込）".
+/// The number after the yen sign of a price such as "¥ 18,975（税込）".
 fn yen(price: &str) -> anyhow::Result<i32> {
-    let digits: String = price
+    let (_, after) = price
+        .split_once(['¥', '￥'])
+        .with_context(|| format!("not a price: {price:?}"))?;
+    let digits: String = after
+        .trim_start()
         .chars()
-        .skip_while(|c| !c.is_ascii_digit())
         .take_while(|c| c.is_ascii_digit() || *c == ',')
         .filter(char::is_ascii_digit)
         .collect();

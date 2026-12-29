@@ -27,7 +27,7 @@ const CHALLENGES: [&str; 4] = [
     "captcha",
     "challenge-platform",
     "awswaf",
-    "Just a moment...",
+    "just a moment...",
 ];
 
 /// A page that arrived.
@@ -106,6 +106,7 @@ impl ShopClient {
     /// Called when a page that arrived couldn't be read: a page that asks for a person is a
     /// refusal too.
     pub async fn check_challenge(&self, body: &str) -> anyhow::Result<()> {
+        let body = body.to_ascii_lowercase();
         if CHALLENGES.iter().any(|word| body.contains(word)) {
             self.stop("the shop answered with a page that asks for a person")
                 .await?;
