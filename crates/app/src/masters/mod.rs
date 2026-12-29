@@ -5,6 +5,7 @@ pub mod assemble;
 pub mod dump;
 pub mod fetch;
 pub mod http;
+mod names;
 pub mod store;
 pub mod wikidata;
 pub mod wikitext;
@@ -32,6 +33,8 @@ pub struct Entry {
     pub works: Vec<String>,
     /// Groups only: the normalized names of the members.
     pub members: Vec<String>,
+    /// Works only: other works it is related to, such as the original of a spin-off.
+    pub related: Vec<String>,
 }
 
 impl Entry {
@@ -52,6 +55,8 @@ pub struct Masters {
     pub works: Vec<Entry>,
     pub characters: Vec<Entry>,
     pub groups: Vec<Entry>,
+    /// What tells the dump that was read apart from other dumps.
+    pub dump_version: Option<String>,
 }
 
 /// NFKC, without control characters, with runs of white space as one space and none at the ends.

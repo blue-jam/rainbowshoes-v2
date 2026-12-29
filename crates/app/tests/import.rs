@@ -13,9 +13,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::StreamExt;
 use rainbowshoes_app::db::Db;
-use rainbowshoes_app::import::{ImportOutcome, Importer, import_masters};
+use rainbowshoes_app::import::{ImportOutcome, Importer, import_masters, run_import};
 use rainbowshoes_app::masters::fetch::Sources;
 use rainbowshoes_app::masters::store;
+use rainbowshoes_app::schedule::{Due, due};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -36,6 +37,8 @@ struct World {
     ranges: Vec<String>,
     /// How many requests are still answered with 429.
     busy: u32,
+    /// Adds a second work, a spin-off of the first, and character lists.
+    lists: bool,
 }
 
 type Shared = Arc<Mutex<World>>;
@@ -62,7 +65,16 @@ async fn sparql(State(world): State<Shared>, Form(form): Form<Vec<(String, Strin
     let manga = query.contains("wdt:P31 wd:Q21198342");
     let anime = query.contains("wdt:P31 wd:Q63952888");
     let rows = if query.starts_with("SELECT ?w ?l ?article") && manga {
-        vec![json!({ "w": item("Q1"), "l": text(&world.work_name), "article": text("星の漫画") })]
+        let mut rows = vec![
+            json!({ "w": item("Q1"), "l": text(&world.work_name), "article": text("星の漫画") }),
+        ];
+        if world.lists {
+            let article = text("星の海 (漫画)");
+            rows.push(json!({ "w": item("Q3"), "l": text("星の海"), "article": article }));
+        }
+        rows
+    } else if query.starts_with("SELECT ?w ?s ") && manga && world.lists {
+        vec![json!({ "w": item("Q3"), "s": item("Q1") })]
     } else if query.starts_with("SELECT ?w ?l ?article") && anime {
         vec![json!({ "w": item("Q2"), "l": text("星のアニメ") })]
     } else if query.starts_with("SELECT ?w ?a ") && manga {
@@ -95,12 +107,35 @@ async fn dump(State(world): State<Shared>, headers: HeaderMap) -> Response {
     if world.dump_missing {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let page = |title: &str, text: &str| {
+        let text = text.replace('&', "&amp;").replace('<', "&lt;");
+        format!(
+            "<page><title>{title}</title><ns>0</ns><revision><text>{text}</text></revision></page>"
+        )
+    };
+    let redirect = |title: &str, target: &str| {
+        format!(
+            "<page><title>{title}</title><ns>0</ns><redirect title=\"{target}\" />\
+             <revision><text>#REDIRECT</text></revision></page>"
+        )
+    };
+    let mut pages = page("星の漫画", &world.article);
+    if world.lists {
+        pages += &[
+            redirect("星の海 (漫画)", "星の海 完全版"),
+            page(
+                "星の海 完全版",
+                "== 登場人物 ==\n; 本編の人\n{{Main|星の海のキャラクター一覧}}\n",
+            ),
+            redirect("星の海のキャラクター一覧", "星の海の登場人物"),
+            page("星の海の登場人物", "== 主要 ==\n; 一覧の人\n"),
+            page("星の漫画の登場人物", "== 主要 ==\n; 孤立した一覧の人\n"),
+            page("無関係の登場人物", "== 主要 ==\n; 無関係の人\n"),
+        ]
+        .concat();
+    }
     let end = if world.dump_cut { "" } else { "</mediawiki>" };
-    let xml = format!(
-        "<mediawiki><page><title>星の漫画</title><ns>0</ns><revision><text>{}</text>\
-         </revision></page>{end}",
-        world.article.replace('&', "&amp;").replace('<', "&lt;")
-    );
+    let xml = format!("<mediawiki>{pages}{end}");
     let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
     encoder.write_all(xml.as_bytes()).unwrap();
     let file = Bytes::from(encoder.finish().unwrap());
@@ -176,16 +211,12 @@ async fn row_counts(pool: &PgPool) -> Vec<String> {
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_first_import_writes_every_table(pool: PgPool) {
     let (_, sources) = serve().await;
-    let db = Db::from_pool(pool.clone());
-    assert!(db.last_masters_import().await.unwrap().is_none());
 
     assert!(matches!(
         run(&pool, &sources).await,
         ImportOutcome::Committed
     ));
 
-    let last = db.last_masters_import().await.unwrap().unwrap();
-    assert!(last.elapsed().unwrap() < Duration::from_secs(60));
     // One work: the anime is folded into the manga, and its title is a nickname.
     assert_eq!(
         strings(&pool, "SELECT wikidata_id FROM works").await,
@@ -357,4 +388,130 @@ async fn a_second_import_waits_for_the_first(pool: PgPool) {
     assert!(!second.is_finished());
     drop(first);
     assert!(matches!(second.await.unwrap(), ImportOutcome::Committed));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn character_lists_go_to_the_works_they_are_named_after(pool: PgPool) {
+    let (world, sources) = serve().await;
+    {
+        let mut world = world.lock().unwrap();
+        world.lists = true;
+        // The first work links to the second's list too.
+        world.article = format!("{ARTICLE}== 登場キャラクター ==\n{{{{Main|星の海の登場人物}}}}\n");
+    }
+    assert!(matches!(
+        run(&pool, &sources).await,
+        ImportOutcome::Committed
+    ));
+    assert_eq!(
+        strings(
+            &pool,
+            "SELECT w.wikidata_id || '/' || c.name FROM characters c
+             JOIN works w ON w.id = c.work_id
+             WHERE c.source_url LIKE 'https://ja.wikipedia.org/%'
+             ORDER BY (w.wikidata_id || '/' || c.name) COLLATE \"C\""
+        )
+        .await,
+        [
+            "Q1/孤立した一覧の人",
+            "Q1/月野 しずく",
+            "Q1/青空 ひかり",
+            "Q3/一覧の人",
+            "Q3/本編の人",
+        ]
+    );
+    // The spin-off keeps its own row, related to its original.
+    assert_eq!(
+        strings(
+            &pool,
+            "SELECT concat_ws('/', LEAST(a.wikidata_id, b.wikidata_id),
+                              GREATEST(a.wikidata_id, b.wikidata_id))
+             FROM work_relations r JOIN works a ON a.id = r.work_id
+             JOIN works b ON b.id = r.related_work_id"
+        )
+        .await,
+        ["Q1/Q3"]
+    );
+    // A second run adds no second relation.
+    assert!(matches!(
+        run(&pool, &sources).await,
+        ImportOutcome::Committed
+    ));
+    assert_eq!(
+        strings(&pool, "SELECT count(*)::text FROM work_relations").await,
+        ["1"]
+    );
+}
+
+async fn recorded(pool: &PgPool, sources: &Sources) -> ImportOutcome {
+    let db = Db::from_pool(pool.clone());
+    let mut importer = Importer::new(db, sources.clone(), Duration::from_millis(1)).unwrap();
+    run_import(&mut importer).await.unwrap()
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_committed_run_records_the_dump_it_read(pool: PgPool) {
+    let (_, sources) = serve().await;
+    let db = Db::from_pool(pool.clone());
+    assert_eq!(due(&db.import_history().await.unwrap()), Due::Now);
+    assert!(matches!(
+        recorded(&pool, &sources).await,
+        ImportOutcome::Committed
+    ));
+    let history = db.import_history().await.unwrap();
+    assert!(history.latest.unwrap().committed);
+    let committed = history.committed.clone().unwrap();
+    assert!(committed.age < Duration::from_secs(60));
+    assert_eq!(committed.dump_version.as_deref(), Some("\"one\""));
+    assert_eq!(due(&history), Due::NotYet);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_failed_or_killed_run_is_remembered(pool: PgPool) {
+    let (world, sources) = serve().await;
+    world.lock().unwrap().dump_missing = true;
+    let db = Db::from_pool(pool.clone());
+    assert!(matches!(
+        recorded(&pool, &sources).await,
+        ImportOutcome::FetchFailed
+    ));
+    assert_eq!(
+        strings(
+            &pool,
+            "SELECT (finished_at IS NOT NULL AND NOT committed)::text FROM master_imports"
+        )
+        .await,
+        ["true"]
+    );
+    assert_eq!(due(&db.import_history().await.unwrap()), Due::NotYet);
+    // A day later another run starts and is killed before it can say how it ended.
+    sqlx::raw_sql("UPDATE master_imports SET finished_at = now() - interval '2 days'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(due(&db.import_history().await.unwrap()), Due::Now);
+    store::record_start(&pool).await.unwrap();
+    assert_eq!(due(&db.import_history().await.unwrap()), Due::NotYet);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_failed_write_leaves_the_run_uncommitted(pool: PgPool) {
+    let (_, sources) = serve().await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql
+         AS $$ BEGIN RAISE 'refused'; END $$;
+         CREATE TRIGGER refuse BEFORE INSERT ON character_groups
+         FOR EACH ROW EXECUTE FUNCTION refuse()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        recorded(&pool, &sources).await,
+        ImportOutcome::SaveFailed
+    ));
+    assert_eq!(
+        strings(&pool, "SELECT committed::text FROM master_imports").await,
+        ["false"]
+    );
 }

@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use std::time::SystemTime;
+
+use crate::schedule::History;
 
 use vstd::prelude::*;
 
@@ -47,9 +48,9 @@ impl Db {
         Ok(Self { pool })
     }
 
-    /// When the masters were last imported.
-    pub async fn last_masters_import(&self) -> anyhow::Result<Option<SystemTime>> {
-        Ok(crate::masters::store::last_import(&self.pool).await?)
+    /// What is recorded about earlier imports of the masters.
+    pub async fn import_history(&self) -> anyhow::Result<History> {
+        Ok(crate::masters::store::history(&self.pool).await?)
     }
 
     pub async fn migrate(&self) -> anyhow::Result<()> {

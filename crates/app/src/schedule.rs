@@ -1,8 +1,10 @@
 //! When the masters are due to be imported, and when the worker looks.
 
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use tokio::time::Instant;
+
+use crate::masters::http::PoliteClient;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The shortest time between two imports.
@@ -15,25 +17,72 @@ const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long a failed import waits before the next try. A try downloads the whole dump.
 const RETRY_AFTER: Duration = DAY;
 
-/// What the age of the last import says, before asking about the dump.
+/// The import that started last.
+#[derive(Clone, Copy, Debug)]
+pub struct Attempt {
+    /// Since it ended, or since it started if it never said how it ended.
+    pub age: Duration,
+    pub committed: bool,
+}
+
+/// The import that committed last.
+#[derive(Clone, Debug)]
+pub struct Commit {
+    pub age: Duration,
+    /// Of the dump it read.
+    pub dump_version: Option<String>,
+}
+
+/// What the database records about earlier imports.
+#[derive(Clone, Debug, Default)]
+pub struct History {
+    pub latest: Option<Attempt>,
+    pub committed: Option<Commit>,
+}
+
+/// What the record says, before asking about the dump.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Due {
     Now,
     NotYet,
-    /// Only if the dump changed after this time.
-    IfDumpChangedAfter(SystemTime),
+    /// Only if the dump is no longer this one.
+    IfDumpDiffersFrom(Option<String>),
 }
 
-/// `last` is when an import last committed. A time ahead of `now` counts as just done.
-pub fn due(last: Option<SystemTime>, now: SystemTime) -> Due {
-    let Some(last) = last else { return Due::Now };
-    let age = now.duration_since(last).unwrap_or_default();
-    if age >= LONGEST {
+/// An attempt that failed, was killed or is still running counts for a day: each one downloads the
+/// whole dump.
+pub fn due(history: &History) -> Due {
+    if history
+        .latest
+        .is_some_and(|latest| !latest.committed && latest.age < RETRY_AFTER)
+    {
+        return Due::NotYet;
+    }
+    let Some(last) = &history.committed else {
+        return Due::Now;
+    };
+    if last.age >= LONGEST {
         Due::Now
-    } else if age < WEEK {
+    } else if last.age < WEEK {
         Due::NotYet
     } else {
-        // A day's margin for a dump published while the last import was reading the old one.
-        Due::IfDumpChangedAfter(last - DAY)
+        Due::IfDumpDiffersFrom(last.dump_version.clone())
+    }
+}
+
+/// Asks about the dump only when the record leaves it open.
+pub async fn is_due(due: Due, client: &PoliteClient, dump: &str) -> bool {
+    let read = match due {
+        Due::Now => return true,
+        Due::NotYet => return false,
+        Due::IfDumpDiffersFrom(version) => version,
+    };
+    match client.version(dump).await {
+        Ok(version) => Some(version) != read,
+        Err(error) => {
+            tracing::warn!(error = %format!("{error:#}"), "Asking about the dump failed");
+            false
+        }
     }
 }
 
@@ -60,24 +109,76 @@ impl Schedule {
 
 #[cfg(test)]
 mod tests {
+    use axum::Router;
+    use axum::http::header;
+    use axum::routing::get;
+
     use super::*;
 
-    fn aged(days: u32) -> Due {
-        let last = SystemTime::UNIX_EPOCH + DAY * 100;
-        due(Some(last), last + DAY * days)
+    const HOUR: Duration = Duration::from_secs(60 * 60);
+
+    fn committed(days: u32) -> History {
+        History {
+            latest: Some(Attempt {
+                age: DAY * days,
+                committed: true,
+            }),
+            committed: Some(Commit {
+                age: DAY * days,
+                dump_version: Some("one".to_owned()),
+            }),
+        }
     }
 
     #[test]
     fn an_import_is_due_weekly_for_a_new_dump_and_monthly_regardless() {
-        assert!(matches!(due(None, SystemTime::UNIX_EPOCH), Due::Now));
-        assert!(matches!(aged(6), Due::NotYet));
+        assert_eq!(due(&History::default()), Due::Now);
+        assert_eq!(due(&committed(6)), Due::NotYet);
         for days in [7, 34] {
-            let Due::IfDumpChangedAfter(time) = aged(days) else {
-                panic!("{days} days");
-            };
-            assert_eq!(time, SystemTime::UNIX_EPOCH + DAY * 99);
+            let read = Some("one".to_owned());
+            assert_eq!(due(&committed(days)), Due::IfDumpDiffersFrom(read));
         }
-        assert!(matches!(aged(35), Due::Now));
+        assert_eq!(due(&committed(35)), Due::Now);
+    }
+
+    #[test]
+    fn an_attempt_without_a_commit_waits_a_day_also_after_a_restart() {
+        for mut history in [History::default(), committed(40)] {
+            history.latest = Some(Attempt {
+                age: DAY - HOUR,
+                committed: false,
+            });
+            assert_eq!(due(&history), Due::NotYet);
+            history.latest = Some(Attempt {
+                age: DAY,
+                committed: false,
+            });
+            assert_eq!(due(&history), Due::Now);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_dump_is_new_when_its_version_differs() {
+        let app = Router::new()
+            .route("/tagged", get(|| async { [(header::ETAG, "one")] }))
+            .route("/dated", get(|| async { [(header::LAST_MODIFIED, "one")] }))
+            .route("/silent", get(|| async {}));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = PoliteClient::new(Duration::ZERO).unwrap();
+        let ask = async |due, path: &str| is_due(due, &client, &format!("{base}{path}")).await;
+        let read = |version: &str| Due::IfDumpDiffersFrom(Some(version.to_owned()));
+        for path in ["/tagged", "/dated"] {
+            assert!(!ask(read("one"), path).await, "{path}");
+            assert!(ask(read("two"), path).await, "{path}");
+            assert!(ask(Due::IfDumpDiffersFrom(None), path).await, "{path}");
+        }
+        // No answer is no reason to download.
+        assert!(!ask(read("one"), "/silent").await);
+        assert!(!ask(read("one"), "/missing").await);
+        assert!(ask(Due::Now, "/missing").await);
+        assert!(!ask(Due::NotYet, "/tagged").await);
     }
 
     #[test]

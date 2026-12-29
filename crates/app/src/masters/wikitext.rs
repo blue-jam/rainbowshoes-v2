@@ -4,6 +4,9 @@
 //! a definition term (`; name（reading）`) inside a character section is a character, and a
 //! heading above such terms can be a group. Tables are not read.
 
+use quick_xml::escape::resolve_html5_entity;
+
+use super::names::{is_kana, is_reading_of, split_outside_brackets, tidy, without_voice_credit};
 use super::{MAX_NAME_CHARS, clean_text, name_key};
 
 /// The longest text taken for a name. Longer terms are sentences.
@@ -29,8 +32,11 @@ pub struct Group {
 pub struct Article {
     pub characters: Vec<Character>,
     pub groups: Vec<Group>,
-    /// Character-list articles this one hands its cast to.
+    /// Character-list articles this one hands its cast to, from its character sections.
     pub character_pages: Vec<String>,
+    /// Character lists linked from anywhere else: the text, other sections, the infobox. They may
+    /// be another work's.
+    pub mentioned_pages: Vec<String>,
 }
 
 /// Which part of an article to read.
@@ -61,19 +67,19 @@ pub fn parse(wikitext: &str, page: Page) -> Article {
                 name: plain(title, &mut unused),
             });
         }
-        if !is_read(&open, page) {
+        let read = is_read(&open, page);
+        if page == Page::Work {
+            add_pages(&mut article.mentioned_pages, linked(body));
+        } else if !read {
             continue;
         }
         let mut links = Vec::new();
         let body = plain(body, &mut links);
-        for link in links {
-            let Some(link) = page_title(&link) else {
-                continue;
-            };
-            if is_character_page(&link) && !article.character_pages.contains(&link) {
-                article.character_pages.push(link);
-            }
+        if !read {
+            add_pages(&mut article.mentioned_pages, links);
+            continue;
         }
+        add_pages(&mut article.character_pages, links);
         if skips_terms(&open) {
             continue;
         }
@@ -94,10 +100,53 @@ pub fn parse(wikitext: &str, page: Page) -> Article {
             }
         }
     }
+    let strong = &article.character_pages;
+    article
+        .mentioned_pages
+        .retain(|title| !strong.contains(title));
     // One member doesn't make a group: such a heading is usually that character's own section.
     groups.retain(|group| group.members.len() >= 2);
     article.groups = groups;
     article
+}
+
+/// Adds the titles among `links` that are character lists, once each.
+fn add_pages(pages: &mut Vec<String>, links: Vec<String>) {
+    for link in links {
+        let Some(link) = page_title(&link) else {
+            continue;
+        };
+        if is_article(&link) && is_character_page(&link) && !pages.contains(&link) {
+            pages.push(link);
+        }
+    }
+}
+
+/// Whether the title is an article's: a category or a template can hold "の人物" too.
+fn is_article(title: &str) -> bool {
+    let namespaces = [
+        "category:",
+        "template:",
+        "wikipedia:",
+        "portal:",
+        "help:",
+        "file:",
+    ];
+    let lower = title.to_lowercase();
+    !title.starts_with(':')
+        && !["カテゴリ:", "ファイル:"]
+            .iter()
+            .any(|n| title.starts_with(n))
+        && !namespaces.iter().any(|n| lower.starts_with(n))
+}
+
+/// What every `[[…]]` in the raw text points to, also inside templates.
+fn linked(text: &str) -> Vec<String> {
+    text.split("[[")
+        .skip(1)
+        .filter_map(|after| after.split(['|', ']', '#', '\n']).next())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn add_member(groups: &mut Vec<Group>, name: String, member: String) {
@@ -205,10 +254,12 @@ fn page_title(argument: &str) -> Option<String> {
 
 /// Whether an article with this title lists a work's characters.
 pub fn is_character_page(title: &str) -> bool {
-    contains_any(
-        title,
-        &["登場人物", "登場キャラ", "キャラクター一覧", "の人物"],
-    )
+    // "名前 (架空の人物)" is one character's own article.
+    !title.ends_with("(架空の人物)")
+        && contains_any(
+            title,
+            &["登場人物", "登場キャラ", "キャラクター一覧", "の人物"],
+        )
 }
 
 /// The heading as a group name, unless it is one that only sorts the cast.
@@ -270,21 +321,118 @@ fn group_name(heading: &str) -> Option<String> {
         "住人",
         "動物",
         "ペット",
+        // The most frequent headings the first real imports took for groups.
+        "主人公",
+        "ヒロイン",
+        "シーズン",
+        "年生",
+        "一般人",
+        "民間人",
+        "協力者",
+        "クラスメイト",
+        "同級生",
+        "上級生",
+        "下級生",
+        "卒業生",
+        "常連客",
+        "職員",
+        "犯罪者",
+        "容疑者",
+        "構成員",
+        "上層部",
+        "故人",
+        "関係",
+    ];
+    /// Kinds of being, roles and places. Exact only: "人間椅子" is a band.
+    const KINDS: &[&str] = &[
+        "人間",
+        "人類",
+        "人間界",
+        "地球",
+        "地球人",
+        "宇宙人",
+        "悪魔",
+        "魔族",
+        "妖怪",
+        "妖精",
+        "精霊",
+        "天使",
+        "神々",
+        "女神",
+        "神族",
+        "竜族",
+        "吸血鬼",
+        "怪物",
+        "怪人",
+        "幽霊",
+        "ドラゴン",
+        "魔物",
+        "モンスター",
+        "ロボット",
+        "王族",
+        "皇族",
+        "貴族",
+        "女性",
+        "男性",
+        "仲間",
+        "仲間たち",
+        "選手",
+        "学生",
+        "市民",
+        "軍人",
+        "忍者",
+        "冒険者",
+        "パイロット",
+        "戦闘員",
+        "無所属",
+        "花嫁候補",
+        "ボス",
+        "中ボス",
+        "ボスモンスター",
+        "ライバル",
+        "ヒーロー",
+        "ヴィラン",
+        "悪役",
+        "NPC",
+        "プレイヤー",
+        "組織",
+        "学校",
+        "現代",
+        "現世",
+        "現実世界",
+        "日本",
+        "アメリカ",
+        "アメリカ合衆国",
+        "イギリス",
+        "イタリア",
+        "ドイツ",
+        "フランス",
+        "中国",
     ];
     let name = clean_text(&without_parentheses(heading));
     let length = name.chars().count();
-    ((2..=MAX_TERM_CHARS).contains(&length) && !contains_any(&name, NOT_GROUPS)).then_some(name)
+    // "ア行", "サ行": the cast sorted by reading.
+    let row = length == 2 && name.strip_suffix('行').is_some_and(is_kana);
+    let side = name.ends_with('側') || name.ends_with("サイド");
+    ((2..=MAX_TERM_CHARS).contains(&length)
+        && !contains_any(&name, NOT_GROUPS)
+        && !KINDS.contains(&name.as_str())
+        && !row
+        && !side)
+        .then_some(name)
 }
 
-/// The term of a `; term : description` line. As the wiki renders it, the term ends at the first
-/// colon; a full-width one is read the same way.
+/// The term of a `; term : description` line, without a voice credit. As the wiki renders it, the
+/// term ends at the first colon.
 fn term_of(line: &str) -> Option<String> {
     let rest = line.trim_end().strip_prefix(';')?;
     if rest.starts_with([';', ':']) {
         return None;
     }
-    // A colon inside parentheses is part of what they say about the name.
-    let term = split_outside_parentheses(rest, &[':', '：']).swap_remove(0);
+    let rest = clean_text(rest);
+    // A credit goes first: its colon would leave "名前 声". A colon between brackets is part of
+    // what they say about the name.
+    let term = split_outside_brackets(without_voice_credit(&rest), &[':']).swap_remove(0);
     Some(term.trim().to_owned())
 }
 
@@ -306,6 +454,8 @@ const NOT_NAMES: &[&str] = &[
     "覚醒",
     "2次覚醒",
     "必殺技",
+    "声",
+    "CV",
     "登場作品",
     "コードネーム",
     "ハンドルネーム",
@@ -319,7 +469,7 @@ struct Part {
 
 /// The characters one term names. `愛称 / 名前（よみ）` is one; `A、B` and `A（a） / B（b）` are two.
 fn characters_in(term: &str) -> Vec<Character> {
-    let mut parts: Vec<Part> = split_outside_parentheses(term, &['/', '／', '、'])
+    let mut parts: Vec<Part> = split_outside_brackets(term, &['/', '、'])
         .iter()
         .map(|part| read_part(part))
         .filter(|part| !part.base.is_empty())
@@ -337,7 +487,7 @@ fn characters_in(term: &str) -> Vec<Character> {
 }
 
 fn character_of(part: Part) -> Option<Character> {
-    let name = clean_text(&part.base);
+    let name = clean_text(&tidy(&part.base)?);
     let length = name.chars().count();
     let generic = [
         "の母",
@@ -361,12 +511,14 @@ fn character_of(part: Part) -> Option<Character> {
         || name.ends_with('。')
         || NOT_NAMES.contains(&name.as_str())
         || name.ends_with("声優")
+        || name.ends_with('版')
     {
         return None;
     }
+    let reading = part.reading.filter(|kana| is_reading_of(&name, kana));
     // Only a two-part reading shows where a Japanese name splits.
     let (mut family_name, mut given_name) = (None, None);
-    if let Some(reading) = &part.reading
+    if let Some(reading) = &reading
         && reading.split(' ').count() == 2
         && let Some((family, given)) = name.split_once(' ')
         && !given.contains(' ')
@@ -377,67 +529,70 @@ fn character_of(part: Part) -> Option<Character> {
     Some(Character {
         aliases: super::clean_aliases(part.aliases, &name),
         name,
-        reading: part.reading,
+        reading,
         family_name,
         given_name,
     })
 }
 
-/// Separates a name from what its parentheses say: a kana reading or a spelling in Latin letters.
+/// Separates a name from what its brackets say. Parentheses give a kana reading or a spelling in
+/// Latin letters; square and angle brackets hold notes, unless the whole name is inside them.
 fn read_part(part: &str) -> Part {
     let mut base = String::new();
     let mut inside = String::new();
-    let mut depth = 0;
+    let mut note = String::new();
+    // The closing characters still awaited.
+    let mut open: Vec<char> = Vec::new();
     let mut reading = None;
     let mut aliases = Vec::new();
-    for c in part.chars() {
-        match c {
-            '(' | '（' => {
-                depth += 1;
-                if depth == 1 {
-                    inside.clear();
-                    continue;
-                }
+    for (at, c) in part.char_indices() {
+        let opens = match c {
+            '(' => Some(')'),
+            '[' => Some(']'),
+            '【' => Some('】'),
+            '〔' => Some('〕'),
+            '<' => Some('>'),
+            _ => None,
+        }
+        // A lone bracket is text, except a parenthesis: what follows it is about the name.
+        .filter(|close| c == '(' || part[at..].contains(*close));
+        if let Some(close) = opens {
+            open.push(close);
+            if open.len() == 1 {
+                inside.clear();
+                continue;
             }
-            ')' | '）' if depth > 0 => {
-                depth -= 1;
-                if depth == 0 {
-                    let first = inside.split(['、', ',', '，']).next().unwrap_or_default();
+        } else if open.last() == Some(&c) {
+            open.pop();
+            if open.is_empty() {
+                if c == ')' {
+                    let first = inside.split(['、', ',']).next().unwrap_or_default();
                     let first = clean_text(first);
                     if is_kana(&first) {
                         reading.get_or_insert(first);
                     } else if is_latin_name(&first) {
                         aliases.push(first);
                     }
-                    continue;
+                } else if note.is_empty() {
+                    note.clone_from(&inside);
                 }
+                continue;
             }
-            _ => {}
         }
-        if depth == 0 {
+        if open.is_empty() {
             base.push(c);
         } else {
             inside.push(c);
         }
     }
-    // Voice credits that follow the name.
-    for marker in ["声 -", "声 –", "声:", "声：", "CV:", "CV："] {
-        if let Some(at) = base.find(marker) {
-            base.truncate(at);
-        }
+    if base.trim().is_empty() {
+        base = note;
     }
     Part {
         base: base.trim().to_owned(),
         reading,
         aliases,
     }
-}
-
-fn is_kana(text: &str) -> bool {
-    text.chars().any(|c| ('ぁ'..='ヿ').contains(&c))
-        && text
-            .chars()
-            .all(|c| ('ぁ'..='ヿ').contains(&c) || " =＝・".contains(c))
 }
 
 fn is_latin_name(text: &str) -> bool {
@@ -449,25 +604,7 @@ fn is_latin_name(text: &str) -> bool {
 }
 
 fn without_parentheses(text: &str) -> String {
-    read_part(text).base
-}
-
-fn split_outside_parentheses(text: &str, separators: &[char]) -> Vec<String> {
-    let mut parts = vec![String::new()];
-    let mut depth = 0usize;
-    for c in text.chars() {
-        match c {
-            '(' | '（' => depth += 1,
-            ')' | '）' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        if depth == 0 && separators.contains(&c) {
-            parts.push(String::new());
-        } else if let Some(part) = parts.last_mut() {
-            part.push(c);
-        }
-    }
-    parts
+    read_part(&clean_text(text)).base
 }
 
 fn strip_comments_and_refs(text: &str) -> String {
@@ -542,12 +679,107 @@ fn remove_between(text: &str, open: &str, close: &str) -> String {
 /// Wikitext as the text a reader sees. Templates that point to another article go to `links`.
 fn plain(text: &str, links: &mut Vec<String>) -> String {
     let text = expand(text, "{{", "}}", &mut |inner| template(inner, links));
-    let text = expand(&text, "[[", "]]", &mut |inner| link(inner, links));
-    let out = without_tags(&text);
-    out.replace("'''", "")
-        .replace("''", "")
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
+    let text = expand(&text, "[[", "]]", &mut link);
+    // A line break inside a term must not cut it off from its `;`.
+    let out = without_tags(&without_external_links(&with_spaces_for_breaks(&text)));
+    decode_references(&out.replace("'''", "").replace("''", ""))
+}
+
+fn with_spaces_for_breaks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let is_break = tail
+            .get(1..3)
+            .is_some_and(|name| name.eq_ignore_ascii_case("br"))
+            && tail[3..].starts_with(['>', '/', ' ']);
+        match is_break.then(|| tag_end(tail)).flatten() {
+            Some(end) => {
+                out.push(' ');
+                rest = &tail[end + 1..];
+            }
+            None => {
+                out.push('<');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `[https://… label]` as its label.
+fn without_external_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('[') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let address = &tail[1..];
+        let is_link = ["http://", "https://", "//"]
+            .iter()
+            .any(|scheme| address.starts_with(scheme));
+        let end = is_link
+            .then(|| tail.find([']', '\n']))
+            .flatten()
+            .filter(|end| tail[*end..].starts_with(']'));
+        match end {
+            Some(end) => {
+                if let Some((_, label)) = tail[1..end].split_once(' ') {
+                    out.push_str(label);
+                }
+                rest = &tail[end + 1..];
+            }
+            None => {
+                out.push('[');
+                rest = address;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// HTML character references such as `&amp;` and `&#9734;`. Unknown ones stay as written.
+fn decode_references(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        // The longest HTML5 name has 31 letters.
+        let name = tail[1..]
+            .bytes()
+            .take(33)
+            .position(|b| !(b.is_ascii_alphanumeric() || b == b'#'))
+            .filter(|end| tail[1 + end..].starts_with(';'))
+            .map(|end| &tail[1..=end]);
+        let decoded = name.and_then(|name| {
+            if let Some(number) = name.strip_prefix('#') {
+                let code = match number.strip_prefix(['x', 'X']) {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                    None => number.parse().ok(),
+                };
+                code.and_then(char::from_u32).map(String::from)
+            } else {
+                resolve_html5_entity(name).map(str::to_owned)
+            }
+        });
+        match (decoded, name) {
+            (Some(decoded), Some(name)) => {
+                out.push_str(&decoded);
+                rest = &tail[name.len() + 2..];
+            }
+            _ => {
+                out.push('&');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Replaces each balanced `open … close` with what `render` makes of its (already expanded)
@@ -627,15 +859,20 @@ fn template(inner: &str, links: &mut Vec<String>) -> String {
         "vanc" | "visible anchor" | "va" | "nowrap" | "nobr" | "読み" => value(0),
         "lang" => value(1),
         name if name.starts_with("lang-") => value(0),
-        "main" | "main2" | "main list" | "see" | "see also" | "seealso" | "詳細" => {
+        "main" | "main2" | "main list" | "see" | "see2" | "see also" | "seealso" | "詳細" => {
             links.extend(values.iter().map(|title| (*title).to_owned()));
+            String::new()
+        }
+        // The first argument of `{{For2|description|page}}` describes the pages.
+        "for2" => {
+            links.extend(values.iter().skip(1).map(|title| (*title).to_owned()));
             String::new()
         }
         _ => String::new(),
     }
 }
 
-fn link(inner: &str, _links: &mut [String]) -> String {
+fn link(inner: &str) -> String {
     let parts: Vec<&str> = inner.split('|').collect();
     let target = parts[0].trim();
     let lower = target.to_lowercase();
@@ -716,6 +953,75 @@ mod tests {
         assert_eq!(
             article.characters[2].reading.as_deref(),
             Some("かざま つばさ")
+        );
+    }
+
+    #[test]
+    fn credits_notes_and_references_stay_out_of_names() {
+        let text = "\
+== 登場人物 ==
+; 青空<br />声:誰か
+; 月野 声 - [[誰か]]:説明
+; 風間 CV:誰か
+; 花田<br/>(はなだ) 声:誰か
+; 雷雲<a:b>
+; 山川[注:1]
+; [https://example.com/a 海原]
+; 星野&#9734;
+; R&amp;D博士
+; &lt;名無し&gt;
+; 先輩細胞(アニメ)
+; 声:誰か
+";
+        let article = parse(text, Page::Work);
+        assert_eq!(
+            names(&article),
+            [
+                "青空",
+                "月野",
+                "風間",
+                "花田",
+                "雷雲",
+                "山川",
+                "海原",
+                "星野☆",
+                "R&D博士",
+                "名無し",
+                "先輩細胞"
+            ]
+        );
+        assert_eq!(article.characters[3].reading.as_deref(), Some("はなだ"));
+        assert_eq!(article.characters[10].reading, None);
+    }
+
+    #[test]
+    fn headings_that_only_sort_the_cast_are_no_groups() {
+        for heading in [
+            "主人公とその仲間たち",
+            "ヒロイン",
+            "人間",
+            "1年生",
+            "シーズン2",
+            "サ行",
+            "敵側",
+            "警察関係",
+        ] {
+            assert_eq!(group_name(heading), None, "{heading}");
+        }
+        assert_eq!(group_name("人間椅子").as_deref(), Some("人間椅子"));
+        assert_eq!(group_name("飛行").as_deref(), Some("飛行"));
+    }
+
+    #[test]
+    fn links_outside_character_sections_are_only_mentions() {
+        let text = "{{Infobox|一覧=[[甲の登場人物]]}}\n詳しくは[[乙の登場人物|一覧]]。\n\\
+                    == あらすじ ==\n{{See2|[[丙の登場人物]]}}\n\\
+                    [[Category:架空の人物]]\n== 登場人物 ==\n{{For2|詳しい説明|丁の登場人物}}\n{{Main|戊 (架空の人物)}}\n";
+        let article = parse(text, Page::Work);
+        assert_eq!(article.character_pages, ["丁の登場人物"]);
+        assert_eq!(
+            article.mentioned_pages,
+            ["甲の登場人物", "乙の登場人物", "丙の登場人物"]
         );
     }
 

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO characters\n                 (work_id, normalized_name, name, family_name, given_name, reading, source_url)\n             SELECT w.id, u.id, u.name, u.family_name, u.given_name, u.reading, u.url\n             FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],\n                         $7::text[])\n                  AS u(work, id, name, family_name, given_name, reading, url)\n             JOIN works w ON w.wikidata_id = u.work",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "72e37b8ef2d4cef1ebcf2c5d54f23d563057d1e21cbc6dd4c16276be27d24781"
+}

@@ -30,6 +30,11 @@ pub struct Found {
     pub lists: HashMap<String, Article>,
     /// Redirects from a wanted or character-list title.
     pub redirects: HashMap<String, String>,
+    /// Targets of wanted titles' redirects, read like wanted articles. Only a target that comes
+    /// later in the dump is found: the dump is read once.
+    followed: HashSet<String>,
+    /// What tells this dump from other dumps.
+    pub version: Option<String>,
 }
 
 impl Found {
@@ -80,7 +85,9 @@ pub async fn scan(
     let found = reading.await.context("the dump reader stopped")?;
     // A broken download also truncates what the reader saw, so it is the error to report.
     downloaded?;
-    found
+    let mut found = found?;
+    found.version = download.version().map(str::to_owned);
+    Ok(found)
 }
 
 /// The downloaded chunks as one stream, for the decompressor.
@@ -136,7 +143,7 @@ fn read(input: impl BufRead, wanted: &HashSet<String>) -> anyhow::Result<Found> 
                 "title" => field = Some(Field::Title),
                 "ns" => field = Some(Field::Namespace),
                 // The title and namespace come first, so other pages' text is never kept.
-                "text" if is_read(&page, wanted) => field = Some(Field::Text),
+                "text" if is_read(&page, wanted, &found.followed) => field = Some(Field::Text),
                 "redirect" => page.redirect = redirect_target(&tag)?,
                 _ => {}
             },
@@ -175,17 +182,23 @@ impl Entry {
     }
 }
 
-/// An article (namespace 0) that is wanted or lists characters.
-fn is_read(page: &Entry, wanted: &HashSet<String>) -> bool {
+/// An article (namespace 0) that is wanted, is where a wanted title leads, or lists characters.
+fn is_read(page: &Entry, wanted: &HashSet<String>, followed: &HashSet<String>) -> bool {
     page.namespace == "0"
-        && (wanted.contains(&page.title) || wikitext::is_character_page(&page.title))
+        && (wanted.contains(&page.title)
+            || followed.contains(&page.title)
+            || wikitext::is_character_page(&page.title))
 }
 
 fn keep(found: &mut Found, page: Entry, wanted: &HashSet<String>) {
-    if !is_read(&page, wanted) {
+    if !is_read(&page, wanted, &found.followed) {
         return;
     }
     if let Some(target) = page.redirect {
+        // A target with "#section" is a part of an article about something else, too.
+        if wanted.contains(&page.title) && !target.contains('#') {
+            found.followed.insert(target.clone());
+        }
         found.redirects.insert(page.title, target);
         return;
     }
@@ -193,7 +206,7 @@ fn keep(found: &mut Found, page: Entry, wanted: &HashSet<String>) {
         let list = wikitext::parse(&page.text, Page::CharacterList);
         found.lists.insert(page.title.clone(), list);
     }
-    if wanted.contains(&page.title) {
+    if wanted.contains(&page.title) || found.followed.contains(&page.title) {
         let article = wikitext::parse(&page.text, Page::Work);
         found.works.insert(page.title, article);
     }
@@ -273,6 +286,31 @@ mod tests {
         assert_eq!(found.lists.keys().collect::<Vec<_>>(), ["星の登場人物"]);
         assert_eq!(found.target("月の登場人物"), "星の登場人物");
         assert_eq!(found.target("知らない題"), "知らない題");
+    }
+
+    #[test]
+    fn a_redirected_article_is_read_where_it_leads_further_on() {
+        let redirect = |title: &str, target: &str| {
+            format!(
+                "<page><title>{title}</title><ns>0</ns><redirect title=\"{target}\" />\
+                 <revision><text>#REDIRECT</text></revision></page>\n"
+            )
+        };
+        let xml = dump(
+            &[
+                redirect("旧題", "新題"),
+                redirect("節へ", "全体#一部"),
+                page("新題", 0, "== 登場人物 ==\n; 一番星\n"),
+                page("全体", 0, "== 登場人物 ==\n; 二番星\n"),
+            ]
+            .concat(),
+        );
+        let found = read(xml.as_bytes(), &wanted(&["旧題", "節へ"])).unwrap();
+        assert_eq!(
+            found.works[found.target("旧題")].characters[0].name,
+            "一番星"
+        );
+        assert!(!found.works.contains_key("全体"));
     }
 
     #[test]

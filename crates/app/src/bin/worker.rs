@@ -1,13 +1,13 @@
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use anyhow::{bail, ensure};
 use rainbowshoes_app::config::WorkerConfig;
 use rainbowshoes_app::db::{Db, ping};
-use rainbowshoes_app::import::{ImportOutcome, Importer, import_masters};
+use rainbowshoes_app::import::{ImportOutcome, Importer, run_import};
 use rainbowshoes_app::masters::fetch::Sources;
 use rainbowshoes_app::masters::http::PoliteClient;
 use rainbowshoes_app::runtime;
-use rainbowshoes_app::schedule::{Due, Schedule, due};
+use rainbowshoes_app::schedule::{Schedule, due, is_due};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -23,22 +23,27 @@ async fn main() -> anyhow::Result<()> {
     runtime::init_logging();
     let config = WorkerConfig::from_env()?;
     let db = Db::connect_lazy(&config.database_url)?;
+    let mut sources = Sources::public();
+    if let Some(dump) = config.dump_url {
+        tracing::warn!(dump, "Reading the Wikipedia dump from elsewhere");
+        sources.dump = dump;
+    }
     match arguments[..] {
-        [] => run(db).await,
-        ["import-masters"] => import_once(db).await,
+        [] => run(db, sources).await,
+        ["import-masters"] => import_once(db, sources).await,
         _ => bail!("usage: worker [import-masters]"),
     }
 }
 
-/// `worker import-masters`: one run, exiting with an error unless it committed.
-async fn import_once(db: Db) -> anyhow::Result<()> {
+/// `worker import-masters`: one run at once, exiting with an error unless it committed.
+async fn import_once(db: Db, sources: Sources) -> anyhow::Result<()> {
     db.migrate().await?;
-    let mut importer = Importer::new(db, Sources::public(), PAUSE)?;
+    let mut importer = Importer::new(db, sources, PAUSE)?;
     tokio::select! {
         () = runtime::shutdown_signal() => bail!("the import was interrupted; nothing was saved"),
-        outcome = import_masters(&mut importer) => {
+        outcome = run_import(&mut importer) => {
             ensure!(
-                matches!(outcome, ImportOutcome::Committed),
+                matches!(outcome?, ImportOutcome::Committed),
                 "the import failed; see the log above"
             );
             Ok(())
@@ -47,13 +52,14 @@ async fn import_once(db: Db) -> anyhow::Result<()> {
 }
 
 /// Keeps the heartbeat and imports the masters when they are due.
-async fn run(db: Db) -> anyhow::Result<()> {
+async fn run(db: Db, sources: Sources) -> anyhow::Result<()> {
     tracing::info!("Worker started");
     let shutdown = runtime::shutdown_signal();
     tokio::pin!(shutdown);
     let mut interval = tokio::time::interval(Duration::from_secs(15));
     let mut schedule = Schedule::default();
-    let mut import: Option<JoinHandle<bool>> = None;
+    let client = PoliteClient::new(PAUSE)?;
+    let mut import: Option<JoinHandle<Option<bool>>> = None;
     loop {
         tokio::select! {
             () = &mut shutdown => {
@@ -72,13 +78,23 @@ async fn run(db: Db) -> anyhow::Result<()> {
         tokio::fs::write(HEARTBEAT, b"").await?;
         if let Some(task) = import.take_if(|task| task.is_finished()) {
             // A task that panicked counts as a failure; the panic is already on stderr.
-            schedule.finished(task.await.unwrap_or(false), Instant::now());
+            match task.await.unwrap_or(Some(false)) {
+                Some(committed) => schedule.finished(committed, Instant::now()),
+                // Nothing was fetched: ask again in an hour.
+                None => schedule.checked(Instant::now()),
+            }
         }
         if import.is_none() && schedule.may_check(Instant::now()) {
-            match db.last_masters_import().await {
-                Ok(last) => {
-                    if is_due(due(last, SystemTime::now())).await {
-                        import = Some(tokio::spawn(import_task(db.clone())));
+            match db.import_history().await {
+                Ok(history) => {
+                    let asked = is_due(due(&history), &client, &sources.dump);
+                    let is_due = tokio::select! {
+                        // Nothing is running that would need aborting.
+                        () = &mut shutdown => return Ok(()),
+                        is_due = asked => is_due,
+                    };
+                    if is_due {
+                        import = Some(tokio::spawn(import_task(db.clone(), sources.clone())));
                     } else {
                         schedule.checked(Instant::now());
                     }
@@ -90,35 +106,20 @@ async fn run(db: Db) -> anyhow::Result<()> {
     }
 }
 
-/// Asks about the dump only when the age of the last import leaves it open.
-async fn is_due(due: Due) -> bool {
-    let after = match due {
-        Due::Now => return true,
-        Due::NotYet => return false,
-        Due::IfDumpChangedAfter(time) => time,
-    };
-    let modified = async {
-        let client = PoliteClient::new(PAUSE)?;
-        client.last_modified(&Sources::public().dump).await
-    };
-    match modified.await {
-        Ok(modified) => modified > after,
-        Err(error) => {
-            tracing::warn!(error = %format!("{error:#}"), "Asking about the dump failed");
-            false
-        }
-    }
-}
-
-async fn import_task(db: Db) -> bool {
-    match Importer::new(db, Sources::public(), PAUSE) {
-        Ok(mut importer) => matches!(
-            import_masters(&mut importer).await,
-            ImportOutcome::Committed
-        ),
+/// Whether the run committed; `None` if it couldn't start.
+async fn import_task(db: Db, sources: Sources) -> Option<bool> {
+    let mut importer = match Importer::new(db, sources, PAUSE) {
+        Ok(importer) => importer,
         Err(error) => {
             tracing::error!(error = %format!("{error:#}"), "Setting up the import failed");
-            false
+            return Some(false);
+        }
+    };
+    match run_import(&mut importer).await {
+        Ok(outcome) => Some(matches!(outcome, ImportOutcome::Committed)),
+        Err(error) => {
+            tracing::warn!(error = %format!("{error:#}"), "The import didn't start");
+            None
         }
     }
 }

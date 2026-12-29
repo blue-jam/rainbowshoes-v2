@@ -11,6 +11,9 @@ pub struct ApiConfig {
 
 pub struct WorkerConfig {
     pub database_url: String,
+    /// Where to read the Wikipedia dump from instead of dumps.wikimedia.org, to try an import
+    /// against a saved copy.
+    pub dump_url: Option<String>,
 }
 
 impl ApiConfig {
@@ -31,8 +34,13 @@ impl ApiConfig {
 
 impl WorkerConfig {
     pub fn from_env() -> anyhow::Result<Self> {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
         Ok(Self {
-            database_url: required(&|name| std::env::var(name).ok(), "DATABASE_URL")?,
+            database_url: required(&lookup, "DATABASE_URL")?,
+            dump_url: lookup("MASTERS_DUMP_URL").filter(|url| !url.is_empty()),
         })
     }
 }
@@ -59,6 +67,17 @@ mod tests {
     fn database_url_is_required() {
         assert!(ApiConfig::from_lookup(lookup(&[])).is_err());
         assert!(ApiConfig::from_lookup(lookup(&[("DATABASE_URL", "")])).is_err());
+    }
+
+    #[test]
+    fn the_dump_is_elsewhere_only_when_said() {
+        let worker = |vars| WorkerConfig::from_lookup(lookup(vars)).unwrap().dump_url;
+        assert_eq!(worker(&[("DATABASE_URL", "postgres://x")]), None);
+        let elsewhere = [
+            ("DATABASE_URL", "postgres://x"),
+            ("MASTERS_DUMP_URL", "http://d"),
+        ];
+        assert_eq!(worker(&elsewhere).as_deref(), Some("http://d"));
     }
 
     #[test]

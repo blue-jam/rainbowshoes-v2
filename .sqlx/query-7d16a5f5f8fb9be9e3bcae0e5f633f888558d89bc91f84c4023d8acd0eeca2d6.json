@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXTRACT(EPOCH FROM now() - finished_at)::float8 AS \"age!\", dump_version\n           FROM master_imports WHERE committed ORDER BY finished_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "age!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "dump_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "master_imports",
+            "name": "dump_version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      true
+    ]
+  },
+  "hash": "7d16a5f5f8fb9be9e3bcae0e5f633f888558d89bc91f84c4023d8acd0eeca2d6"
+}

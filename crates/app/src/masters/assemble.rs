@@ -28,26 +28,157 @@ impl Cast {
         }
     }
 
-    /// A character list that several works link to belongs to the one it is named after: the
-    /// longest work name the title starts with.
+    /// A character list belongs to the work it is named after, whether or not that work links to
+    /// it. Failing that, to a work whose character section does. `None` when neither says whose it
+    /// is.
     pub fn of_list(
         title: &str,
-        works: &BTreeSet<String>,
-        data: &Wikidata,
+        links: &ListLinks,
+        titles: &Titles,
         article: Article,
-    ) -> Self {
-        let key = name_key(title);
-        let named = works
-            .iter()
-            .filter_map(|id| Some((id, name_key(&data.works.get(id)?.name))))
-            .filter(|(_, name)| !name.is_empty() && key.starts_with(name.as_str()))
-            .min_by_key(|(id, name)| (Reverse(name.len()), id.len(), id.as_str()))
-            .map(|(id, _)| id.clone());
-        let mut cast = Self::new(title, works, article);
-        if let Some(named) = named {
-            cast.work = named;
+    ) -> Option<Self> {
+        let work = titles.owner(title, links)?;
+        Some(Self {
+            work,
+            url: article_url(title),
+            article,
+        })
+    }
+}
+
+/// The works whose articles link to one character list.
+#[derive(Debug, Default)]
+pub struct ListLinks {
+    /// From a character section: the article hands its cast to the list.
+    pub strong: BTreeSet<String>,
+    /// From anywhere else.
+    pub mentioned: BTreeSet<String>,
+}
+
+/// What follows the work's name in the title of its character list.
+const LIST_SUFFIXES: &[&str] = &[
+    "の登場人物",
+    "の登場人物一覧",
+    "の登場キャラクター",
+    "の登場キャラクター一覧",
+];
+
+/// Where the work's name ends in other titles of character lists.
+const LIST_MARKERS: &[&str] = &[
+    "の登場",
+    "の人物",
+    "のキャラクター一覧",
+    "キャラクター一覧",
+    "登場人物",
+    "登場キャラ",
+];
+
+/// The names works go by, each with the rows that bear it.
+pub struct Titles {
+    /// Work names and article titles, as `name_key`.
+    names: BTreeMap<String, BTreeSet<String>>,
+    /// Aliases, as `name_key`.
+    aliases: BTreeMap<String, BTreeSet<String>>,
+    /// Both, as written, per row.
+    written: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// A title without the "(…)" that tells pages of the same name apart.
+fn without_disambiguator(title: &str) -> &str {
+    match title.rfind(" (") {
+        Some(at) if at > 0 && title.ends_with(')') => &title[..at],
+        _ => title,
+    }
+}
+
+impl Titles {
+    pub fn new(data: &Wikidata, folding: &Folding) -> Self {
+        let mut titles = Self {
+            names: BTreeMap::new(),
+            aliases: BTreeMap::new(),
+            written: BTreeMap::new(),
+        };
+        for (id, work) in &data.works {
+            let Some(row) = folding.row_of(id) else {
+                continue;
+            };
+            let article = work.article.as_deref().map(without_disambiguator);
+            for name in [work.name.as_str()].into_iter().chain(article) {
+                add_title(&mut titles.names, &mut titles.written, row, name);
+            }
+            for alias in &work.aliases {
+                add_title(&mut titles.aliases, &mut titles.written, row, alias);
+            }
         }
-        cast
+        titles
+    }
+
+    fn owner(&self, title: &str, links: &ListLinks) -> Option<String> {
+        let linking: BTreeSet<&String> = links.strong.union(&links.mentioned).collect();
+        let cleaned = clean_text(title);
+        let title = without_disambiguator(&cleaned);
+        let end = LIST_MARKERS
+            .iter()
+            .filter_map(|marker| title.find(marker))
+            .min();
+        let subject = end.map(|end| title[..end].trim_end());
+        // Without a link only the usual shape of title says whose list it is.
+        let usual = subject.is_some_and(|subject| {
+            LIST_SUFFIXES
+                .iter()
+                .any(|suffix| title.strip_prefix(subject) == Some(suffix))
+        });
+        if let Some(subject) = subject.filter(|_| usual || !linking.is_empty()) {
+            let subject = name_key(subject);
+            for key in [Some(subject.as_str()), subject.strip_suffix("シリーズ")]
+                .into_iter()
+                .flatten()
+            {
+                let linked = |found: Option<&'_ BTreeSet<String>>| {
+                    first_id(found?.iter().filter(|work| linking.contains(work)))
+                };
+                let any = |found: Option<&BTreeSet<String>>| first_id(found?.iter());
+                let aliases = self.aliases.get(key).filter(|_| !linking.is_empty());
+                let owner = linked(self.names.get(key))
+                    .or_else(|| linked(aliases))
+                    .or_else(|| any(self.names.get(key)))
+                    .or_else(|| any(aliases));
+                if owner.is_some() {
+                    return owner;
+                }
+            }
+        }
+        // A linking work whose name starts the title, such as "作品 外伝:…の登場人物". The name
+        // must end there: "星" doesn't start "星の海".
+        let starts = |name: &str| {
+            title.strip_prefix(name).is_some_and(|rest| {
+                rest.starts_with("シリーズ") || rest.starts_with(|c: char| !c.is_alphanumeric())
+            })
+        };
+        linking
+            .iter()
+            .filter_map(|id| {
+                let names = self.written.get(*id)?;
+                let longest = names.iter().filter(|n| starts(n)).map(String::len).max()?;
+                Some((Reverse(longest), id.len(), *id))
+            })
+            .min()
+            .map(|(_, _, id)| id.clone())
+            .or_else(|| first_id(links.strong.iter()))
+    }
+}
+
+fn add_title(
+    keys: &mut BTreeMap<String, BTreeSet<String>>,
+    written: &mut BTreeMap<String, BTreeSet<String>>,
+    row: &str,
+    name: &str,
+) {
+    let name = clean_text(name);
+    let key = name_key(&name);
+    if !key.is_empty() {
+        keys.entry(key).or_default().insert(row.to_owned());
+        written.entry(row.to_owned()).or_default().insert(name);
     }
 }
 
@@ -158,27 +289,62 @@ fn end_of_folds(data: &Wikidata, targets: &BTreeMap<&String, String>, id: &str) 
     current
 }
 
-/// The listed works at the ends of the "based on" chains that start at `id`.
-fn find_roots(
-    data: &Wikidata,
-    id: &String,
-    seen: &mut BTreeSet<String>,
-    roots: &mut BTreeSet<String>,
-) {
-    if !seen.insert(id.clone()) {
-        return;
-    }
-    let sources: Vec<&String> = data.works[id]
+/// The listed works that `id` says it is based on.
+fn sources<'a>(data: &'a Wikidata, id: &str) -> impl Iterator<Item = &'a String> {
+    data.works[id]
         .based_on
         .iter()
         .filter(|source| data.works.get(*source).is_some_and(|w| gets_a_row(&w.name)))
-        .collect();
+}
+
+/// A manga or light novel made from another work under a title of its own.
+fn is_spin_off(data: &Wikidata, id: &str) -> bool {
+    let work = &data.works[id];
+    let title = name_key(&work.name);
+    work.original
+        && sources(data, id).next().is_some()
+        && !sources(data, id).any(|source| title.starts_with(&name_key(&data.works[source].name)))
+}
+
+/// The listed works at the ends of the "based on" chains that start at `id`. A chain also ends at
+/// a spin-off, so that what is made from a spin-off belongs to it.
+fn find_roots(
+    data: &Wikidata,
+    id: &str,
+    seen: &mut BTreeSet<String>,
+    roots: &mut BTreeSet<String>,
+) {
+    if !seen.insert(id.to_owned()) {
+        return;
+    }
+    let sources: Vec<&String> = sources(data, id).collect();
     if sources.is_empty() {
-        roots.insert(id.clone());
+        roots.insert(id.to_owned());
     }
     for source in sources {
-        find_roots(data, source, seen, roots);
+        if is_spin_off(data, source) {
+            roots.insert(source.clone());
+        } else {
+            find_roots(data, source, seen, roots);
+        }
     }
+}
+
+/// Pairs of rows that are works of their own but where one is based on the other: each row with
+/// the rows it is based on.
+fn relations<'a>(data: &Wikidata, folding: &'a Folding) -> BTreeMap<&'a str, BTreeSet<&'a String>> {
+    let mut related: BTreeMap<&str, BTreeSet<&String>> = BTreeMap::new();
+    for (id, work) in &data.works {
+        let Some(row) = folding.row_of(id) else {
+            continue;
+        };
+        for source in work.based_on.iter().filter_map(|s| folding.row_of(s)) {
+            if source != row {
+                related.entry(row).or_default().insert(source);
+            }
+        }
+    }
+    related
 }
 
 /// The works each article speaks for. A work's own article, or that of one of its adaptations,
@@ -223,6 +389,7 @@ pub fn assemble(data: Wikidata, folding: &Folding, casts: Vec<Cast>) -> Masters 
             names.extend(work.aliases.iter().cloned());
         }
     }
+    let mut related = relations(&data, folding);
     let works: Vec<Entry> = data
         .works
         .iter()
@@ -234,6 +401,12 @@ pub fn assemble(data: Wikidata, folding: &Folding, casts: Vec<Cast>) -> Masters 
                 aliases: clean_aliases(nicknames.remove(id.as_str()).unwrap_or_default(), &name),
                 source_url: format!("https://www.wikidata.org/wiki/{id}"),
                 name,
+                related: related
+                    .remove(id.as_str())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .cloned()
+                    .collect(),
                 ..Entry::default()
             }
         })
@@ -264,6 +437,7 @@ pub fn assemble(data: Wikidata, folding: &Folding, casts: Vec<Cast>) -> Masters 
                 aliases: character.aliases,
                 works: vec![cast.work.clone()],
                 members: Vec::new(),
+                related: Vec::new(),
             });
         }
         for group in cast.article.groups {
@@ -290,7 +464,8 @@ pub fn assemble(data: Wikidata, folding: &Folding, casts: Vec<Cast>) -> Masters 
         .filter_map(|(id, _)| folding.row_of(id))
         .collect();
     for (item, character) in &data.characters {
-        let name = clean_text(&character.name);
+        // Labels carry the work's title where Wikipedia's page titles would: "名前 (作品名)".
+        let name = clean_text(without_disambiguator(&clean_text(&character.name)));
         let id = name_key(&name);
         // Only works that get a row can be chosen or linked.
         let candidates: BTreeSet<&String> = character
@@ -336,6 +511,7 @@ pub fn assemble(data: Wikidata, folding: &Folding, casts: Vec<Cast>) -> Masters 
         works,
         characters,
         groups,
+        dump_version: None,
     }
 }
 
@@ -398,8 +574,12 @@ mod tests {
             ("Q3", work("月のアニメ", false, &["Q2"])),
         ]);
         let folding = Folding::new(&data);
-        assert_eq!(row(&folding, "Q2"), "Q2");
-        assert_eq!(row(&folding, "Q3"), "Q1");
+        assert_eq!(["Q2", "Q3"].map(|id| row(&folding, id)), ["Q2"; 2]);
+        let masters = assemble(data, &folding, Vec::new());
+        assert_eq!(masters.works[1].aliases, ["月のアニメ"]);
+        // The spin-off and its original stay two works, related to each other.
+        assert_eq!(masters.works[1].related, ["Q1"]);
+        assert!(masters.works[0].related.is_empty());
     }
 
     #[test]
@@ -486,18 +666,63 @@ mod tests {
         }
     }
 
+    fn linked(strong: &[&str], mentioned: &[&str]) -> ListLinks {
+        ListLinks {
+            strong: set(strong),
+            mentioned: set(mentioned),
+        }
+    }
+
     #[test]
     fn a_character_list_belongs_to_the_work_it_is_named_after() {
+        let mut moon = work("月の船", true, &[]);
+        moon.aliases = set(&["つきふね"]);
+        moon.article = Some("月の船 (漫画)".to_owned());
         let data = data(vec![
             ("Q2", work("星の海 劇場版", false, &[])),
             ("Q30", work("星", true, &[])),
             ("Q31", work("星の海", true, &[])),
+            ("Q40", moon),
         ]);
-        let works = set(&["Q2", "Q30", "Q31"]);
-        let owner = |title| Cast::of_list(title, &works, &data, Article::default()).work;
-        assert_eq!(owner("星の海の登場人物"), "Q31");
-        assert_eq!(owner("星の登場人物"), "Q30");
-        assert_eq!(owner("別の一覧"), "Q2");
+        let titles = Titles::new(&data, &Folding::new(&data));
+        let owner = |title, links: &ListLinks| {
+            Cast::of_list(title, links, &titles, Article::default()).map(|cast| cast.work)
+        };
+        let all = linked(&["Q2", "Q30", "Q31"], &[]);
+        assert_eq!(owner("星の海の登場人物", &all).as_deref(), Some("Q31"));
+        assert_eq!(owner("星の登場人物", &all).as_deref(), Some("Q30"));
+        assert_eq!(owner("別の一覧", &all).as_deref(), Some("Q2"));
+        // The named work wins over the linking ones, by name or alias.
+        let others = linked(&["Q2"], &[]);
+        assert_eq!(owner("月の船の登場人物", &others).as_deref(), Some("Q40"));
+        assert_eq!(owner("つきふねの登場人物", &others).as_deref(), Some("Q40"));
+        assert_eq!(
+            owner("星シリーズの登場人物", &others).as_deref(),
+            Some("Q30")
+        );
+        // "星" does not start "星の空".
+        assert_eq!(owner("星の空の登場人物", &others).as_deref(), Some("Q2"));
+        assert_eq!(
+            owner("星の空の登場人物", &linked(&["Q30"], &["Q2"])).as_deref(),
+            Some("Q30")
+        );
+        // A mention alone does not hand a list over.
+        let mention = linked(&[], &["Q2"]);
+        assert_eq!(owner("雲の登場人物", &mention), None);
+        assert_eq!(owner("月の船の登場人物", &mention).as_deref(), Some("Q40"));
+        // Without any link, the title must be the name and the usual ending.
+        let none = ListLinks::default();
+        for title in [
+            "月の船の登場人物",
+            "月の船の登場人物一覧",
+            "月の船の登場キャラクター",
+            "月の船の登場キャラクター一覧",
+        ] {
+            assert_eq!(owner(title, &none).as_deref(), Some("Q40"), "{title}");
+        }
+        assert_eq!(owner("つきふねの登場人物", &none), None);
+        assert_eq!(owner("月の船の人物", &none), None);
+        assert_eq!(owner("星の空の登場人物", &none), None);
     }
 
     #[test]
@@ -538,6 +763,19 @@ mod tests {
                 ("最小を選ぶ人", "Q2"),
             ]
         );
+    }
+
+    #[test]
+    fn wikidata_names_lose_the_work_in_parentheses() {
+        let mut data = data(vec![("Q1", work("星", true, &[]))]);
+        data.characters
+            .insert("Q900".to_owned(), character("青空 (星)", &["Q1"]));
+        data.characters
+            .insert("Q901".to_owned(), character("月野(黒)", &["Q1"]));
+        let folding = Folding::new(&data);
+        let masters = assemble(data, &folding, Vec::new());
+        let names: Vec<&str> = masters.characters.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["青空", "月野(黒)"]);
     }
 
     #[test]

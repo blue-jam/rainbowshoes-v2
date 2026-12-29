@@ -3,6 +3,7 @@
 // The approved signature of `save_changes` takes `&Vec`.
 #![allow(clippy::ptr_arg)]
 
+use anyhow::Context;
 use vstd::prelude::*;
 
 use crate::db::Db;
@@ -49,6 +50,8 @@ pub struct Importer {
     db: Db,
     client: PoliteClient,
     sources: Sources,
+    /// The row of `master_imports` for the run under way, if it is recorded.
+    attempt: Option<i64>,
 }
 
 /// Everything one run fetched.
@@ -181,7 +184,8 @@ pub open spec fn the_save_was_recorded(before: Seq<Step>, after: Seq<Step>, ok: 
 }
 
 // TRUSTED: returns a batch only when every query succeeded and the Wikipedia dump arrived complete
-// (a listed article the dump doesn't hold is left out), lists Wikipedia's records before Wikidata's,
+// (a listed article the dump doesn't hold is left out, and so is one that redirects to an earlier
+// page of the dump that isn't read for itself, or to a section of a page), lists Wikipedia's records before Wikidata's,
 // and picks each primary work as plans/m1-masters.md says, only among works that get a row
 // (masters/fetch.rs, masters/dump.rs, masters/assemble.rs). The `ensures` states none of this. Tested
 // against stand-in servers in tests/import.rs.
@@ -251,7 +255,8 @@ pub fn fetched_records(batch: &Batch, kind: Kind) -> (records: Vec<Record>)
     entries.iter().map(Entry::record).collect()
 }
 
-// TRUSTED: writes the changes, aliases, links and memberships in the snapshot's transaction,
+// TRUSTED: writes the changes, aliases, links, relations and memberships in the snapshot's
+// transaction, marks a recorded run as committed in it,
 // deletes nothing, keeps a value when the new one is empty, and returns true only after the commit
 // was confirmed; false after a lost answer to COMMIT leaves the outcome unknown (masters/store.rs). Tested on PostgreSQL in tests/import.rs.
 #[verifier::external_body]
@@ -268,9 +273,9 @@ pub async fn save_changes(
     ensures
         the_save_was_recorded(old(importer).steps(), final(importer).steps(), committed),
 {
-    // Only the steps the proofs record go through the importer: the transaction has the connection.
-    let _ = importer;
-    match store::save(snapshot.loaded, &batch.masters, works, characters, groups).await {
+    // The transaction has the connection; the importer only says which run this is.
+    let attempt = importer.attempt;
+    match store::save(snapshot.loaded, &batch.masters, works, characters, groups, attempt).await {
         Ok(()) => {
             tracing::info!("Master import committed");
             true
@@ -330,6 +335,27 @@ impl Importer {
             db,
             client: PoliteClient::new(pause)?,
             sources,
+            attempt: None,
         })
     }
+}
+
+/// One import run, recorded in `master_imports` from before the download to its end. An error
+/// means that the start couldn't be recorded, and nothing was fetched.
+pub async fn run_import(importer: &mut Importer) -> anyhow::Result<ImportOutcome> {
+    tracing::info!("Recording the start of an import");
+    let attempt = store::record_start(importer.db.pool())
+        .await
+        .context("recording the start of the import failed")?;
+    importer.attempt = Some(attempt);
+    let outcome = import_masters(importer).await;
+    // A commit marks the run itself, in its own transaction.
+    if !matches!(outcome, ImportOutcome::Committed) {
+        tracing::info!("Recording a failed import");
+        if let Err(error) = store::record_failure(importer.db.pool(), attempt).await {
+            // The row stays unfinished, which counts as a failure too.
+            tracing::warn!(%error, "Recording the failed import failed");
+        }
+    }
+    Ok(outcome)
 }

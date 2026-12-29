@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE character_groups g SET name = u.name, source_url = u.url, updated_at = now()\n             FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[]) AS u(work, id, name, url),\n                  works w\n             WHERE w.wikidata_id = u.work AND g.work_id = w.id AND g.normalized_name = u.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "62ceb714c0dd4c56ac1c0acec46d857a608d1fcd0998c6ecfdd33234254657bc"
+}

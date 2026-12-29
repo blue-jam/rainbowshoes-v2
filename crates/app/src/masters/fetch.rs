@@ -1,10 +1,10 @@
 //! One run's fetch: Wikidata first, then one pass over the Wikipedia dump.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::ensure;
 
-use super::assemble::{Cast, Folding, article_works, assemble};
+use super::assemble::{Cast, Folding, ListLinks, Titles, article_works, assemble};
 use super::http::PoliteClient;
 use super::{Masters, dump, wikidata};
 
@@ -39,30 +39,67 @@ pub async fn fetch(client: &PoliteClient, sources: &Sources) -> anyhow::Result<M
         articles = articles.len(),
         "Reading the Wikipedia dump"
     );
-    let found = dump::scan(client, &sources.dump, articles.keys().cloned().collect()).await?;
+    let mut found = dump::scan(client, &sources.dump, articles.keys().cloned().collect()).await?;
 
+    let titles = Titles::new(&data, &folding);
+    // How many listed titles lead to each article, so the last one can take it without a copy.
+    let mut uses: HashMap<String, usize> = HashMap::new();
+    for title in articles.keys() {
+        *uses.entry(found.target(title).to_owned()).or_default() += 1;
+    }
     let mut casts = Vec::new();
-    let mut lists: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut lists: BTreeMap<String, ListLinks> = BTreeMap::new();
     let mut unreadable = 0;
     for (title, works) in &articles {
-        let Some(article) = found.works.get(found.target(title)) else {
+        let target = found.target(title).to_owned();
+        let left = uses.entry(target.clone()).or_default();
+        *left -= 1;
+        let article = if *left == 0 {
+            found.works.remove(&target)
+        } else {
+            found.works.get(&target).cloned()
+        };
+        let Some(article) = article else {
             unreadable += 1;
             continue;
         };
         for list in &article.character_pages {
-            lists
-                .entry(found.target(list).to_owned())
-                .or_default()
-                .extend(works.iter().cloned());
+            let links = lists.entry(found.target(list).to_owned()).or_default();
+            links.strong.extend(works.iter().cloned());
         }
-        casts.push(Cast::new(title, works, article.clone()));
+        for list in &article.mentioned_pages {
+            let links = lists.entry(found.target(list).to_owned()).or_default();
+            links.mentioned.extend(works.iter().cloned());
+        }
+        casts.push(Cast::new(title, works, article));
     }
-    for (title, works) in &lists {
-        match found.lists.get(title) {
-            Some(list) => casts.push(Cast::of_list(title, works, &data, list.clone())),
-            None => unreadable += 1,
+    // A link to a list the dump doesn't hold: a page to be written, or one not yet in it.
+    let missing_lists = lists
+        .keys()
+        .filter(|title| !found.lists.contains_key(*title))
+        .count();
+    // Every list in the dump, linked or not.
+    let (mut owned_lists, mut unowned_lists) = (0, 0);
+    let unlinked = ListLinks::default();
+    for (title, list) in std::mem::take(&mut found.lists) {
+        let links = lists.get(&title).unwrap_or(&unlinked);
+        match Cast::of_list(&title, links, &titles, list) {
+            Some(cast) => {
+                owned_lists += 1;
+                casts.push(cast);
+            }
+            None => unowned_lists += 1,
         }
     }
-    tracing::info!(lists = lists.len(), unreadable, "Wikipedia dump read");
-    Ok(assemble(data, &folding, casts))
+    tracing::info!(
+        unreadable,
+        owned_lists,
+        unowned_lists,
+        missing_lists,
+        "Wikipedia dump read"
+    );
+    let dump_version = found.version.take();
+    let mut masters = assemble(data, &folding, casts);
+    masters.dump_version = dump_version;
+    Ok(masters)
 }
