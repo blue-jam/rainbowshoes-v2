@@ -31,6 +31,8 @@ pub struct Found {
     pub lists: BTreeMap<String, Article>,
     /// Redirects from a wanted or character-list title.
     pub redirects: HashMap<String, String>,
+    /// The redirects among `redirects` that lead to a section of their target.
+    pub to_sections: HashSet<String>,
     /// Targets of wanted titles' redirects, read like wanted articles. Only a target that comes
     /// later in the dump is found: the dump is read once.
     followed: HashSet<String>,
@@ -196,8 +198,10 @@ fn keep(found: &mut Found, page: Entry, wanted: &HashSet<String>) {
         return;
     }
     if let Some(target) = page.redirect {
-        // A target with "#section" is a part of an article about something else, too.
-        if wanted.contains(&page.title) && !target.contains('#') {
+        // A section is a part of an article about something else, too.
+        if target.contains('#') || names_a_section(&page.text) {
+            found.to_sections.insert(page.title.clone());
+        } else if wanted.contains(&page.title) {
             found.followed.insert(target.clone());
         }
         found.redirects.insert(page.title, target);
@@ -211,6 +215,14 @@ fn keep(found: &mut Found, page: Entry, wanted: &HashSet<String>) {
         let article = wikitext::parse(&page.text, Page::Work);
         found.works.insert(page.title, article);
     }
+}
+
+/// Whether the link in a redirect page's text, "#REDIRECT [[title#section]]", names a section.
+/// The `<redirect>` element mostly gives the title alone.
+fn names_a_section(text: &str) -> bool {
+    let link = text.split_once("[[").map_or("", |(_, after)| after);
+    let target = link.split([']', '|']).next().unwrap_or_default();
+    target.contains('#')
 }
 
 fn redirect_target(tag: &BytesStart) -> anyhow::Result<Option<String>> {
@@ -291,10 +303,12 @@ mod tests {
 
     #[test]
     fn a_redirected_article_is_read_where_it_leads_further_on() {
+        // As dumps write it: the element names the page, the text also names the section.
         let redirect = |title: &str, target: &str| {
+            let page = target.split('#').next().unwrap();
             format!(
-                "<page><title>{title}</title><ns>0</ns><redirect title=\"{target}\" />\
-                 <revision><text>#REDIRECT</text></revision></page>\n"
+                "<page><title>{title}</title><ns>0</ns><redirect title=\"{page}\" />\
+                 <revision><text>#REDIRECT [[{target}]]</text></revision></page>\n"
             )
         };
         let xml = dump(
@@ -312,6 +326,8 @@ mod tests {
             "一番星"
         );
         assert!(!found.works.contains_key("全体"));
+        assert!(found.to_sections.contains("節へ"));
+        assert!(!found.to_sections.contains("旧題"));
     }
 
     #[test]

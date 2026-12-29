@@ -49,7 +49,9 @@ pub async fn fetch(client: &PoliteClient, sources: &Sources) -> anyhow::Result<M
     }
     let mut casts = Vec::new();
     let mut lists: BTreeMap<String, ListLinks> = BTreeMap::new();
-    let (mut unreadable, mut unread_redirects) = (0, 0);
+    let mut unreadable = 0;
+    // Redirected articles that were read, and why the others weren't.
+    let (mut followed_redirects, mut unread_to_sections, mut unread_to_pages) = (0, 0, 0);
     for (title, works) in &articles {
         let target = found.target(title).to_owned();
         let left = uses.entry(target.clone()).or_default();
@@ -61,11 +63,19 @@ pub async fn fetch(client: &PoliteClient, sources: &Sources) -> anyhow::Result<M
         };
         let Some(article) = article else {
             unreadable += 1;
-            if found.redirects.contains_key(title) {
-                unread_redirects += 1;
+            if let Some(to) = found.redirects.get(title) {
+                tracing::debug!(title, to, "A redirected article wasn't read");
+                if found.to_sections.contains(title) {
+                    unread_to_sections += 1;
+                } else {
+                    unread_to_pages += 1;
+                }
             }
             continue;
         };
+        if target != *title {
+            followed_redirects += 1;
+        }
         for list in &article.character_pages {
             let links = lists.entry(found.target(list).to_owned()).or_default();
             links.strong.extend(works.iter().cloned());
@@ -100,7 +110,9 @@ pub async fn fetch(client: &PoliteClient, sources: &Sources) -> anyhow::Result<M
     }
     tracing::info!(
         unreadable,
-        unread_redirects,
+        followed_redirects,
+        unread_to_sections,
+        unread_to_pages,
         owned_lists,
         unowned_lists,
         missing_lists,
