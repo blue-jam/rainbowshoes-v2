@@ -142,6 +142,7 @@ pub open spec fn is_the_amnibus_scope_alone(scopes: Seq<String>) -> bool {
 
 pub fn status_of_sign(sign: &SiteSign) -> (status: SaleStatus)
     ensures
+        // サイトの状態のコードか表記から決まる手がかりを、STAT-1 の順で状態にし、知らないコードや表記は手がかりにしない
         the_site_sign_decides_the_status(*sign, status),
 {
     let signals = match sign {
@@ -215,6 +216,7 @@ proof fn lemma_a_record_names_its_work(labels: Seq<String>, names: Seq<Record>, 
 
 pub fn choose_work(labels: &Vec<String>, names: &Vec<Record>) -> (chosen: Option<String>)
     ensures
+        // 呼び名と名前か別名が一致する作品がちょうど1つならその作品を付け、0件か2件以上なら付けない
         the_only_matching_work_is_chosen(labels@, names@, chosen),
 {
     // The position of the first record the labels name.

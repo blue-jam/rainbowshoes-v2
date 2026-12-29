@@ -237,6 +237,9 @@ pub open spec fn are_the_work_names_of(names: Seq<Record>, snapshot: Snapshot) -
 #[verifier::external_body]
 pub async fn fetch_page(crawler: &mut Crawler) -> (page: Option<Page>)
     ensures
+        // ページは、robots.txt が許すものだけを、30秒以上と Crawl-delay の長い方を空けて、1日の上限内で取得する
+        // 403、429、確認画面が返ったら、人が再開するまで取得しない
+        // 1件でも読めない商品があるページは、何も保存しない
         the_page_fetch_was_recorded(old(crawler).steps(), final(crawler).steps(), page),
 {
     crawler.read = None;
@@ -334,6 +337,8 @@ pub async fn save_page(
     requires
         what_is_saved_follows_the_rules(snapshot, *page, changes@, statuses@, works@),
     ensures
+        // 販売ページは商品 ID ごとに、ある行は更新してない ID だけ追加し、名前が1〜200文字で ID が空でない商品だけを書き、削除しない
+        // 保存は、価格と URL を書き、初回の登録日時と、作品が空のときに付いている作品を残す
         the_page_save_was_recorded(old(crawler).steps(), final(crawler).steps(), committed),
 {
     // The transaction has the connection; the crawler only records the step.
@@ -427,6 +432,8 @@ fn item_works(items: &Vec<Listed>, names: &Vec<Record>) -> (works: Vec<Option<St
 /// The crawl of one page.
 pub async fn crawl_page(crawler: &mut Crawler) -> (outcome: CrawlOutcome)
     ensures
+        // 取得か読み取りに失敗した場合と、保存できる商品が0件の場合は、何も保存しない
+        // 「成功」はコミットできたときだけ返し、結果は実行した操作と一致する
         the_crawl_outcome_reports_the_steps_that_ran(
             outcome,
             old(crawler).steps(),
