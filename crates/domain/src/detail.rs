@@ -12,10 +12,37 @@ pub open spec fn longest_text() -> nat {
     20_000
 }
 
-/// CRAWL-3: 商品 ID があり、文章が1文字以上2万字以下なら保存できる。
+/// A character that shows nothing: Unicode's White_Space.
+pub open spec fn is_blank(c: char) -> bool {
+    ||| '\u{9}' <= c <= '\u{d}'
+    ||| c == ' '
+    ||| c == '\u{85}'
+    ||| c == '\u{a0}'
+    ||| c == '\u{1680}'
+    ||| '\u{2000}' <= c <= '\u{200a}'
+    ||| c == '\u{2028}'
+    ||| c == '\u{2029}'
+    ||| c == '\u{202f}'
+    ||| c == '\u{205f}'
+    ||| c == '\u{3000}'
+}
+
+/// Some character of the text is not blank.
+pub open spec fn has_something_to_read(text: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < text.len() && !is_blank(#[trigger] text[i])
+}
+
+/// The text holds no NUL, which the database can't store.
+pub open spec fn holds_no_nul(text: Seq<char>) -> bool {
+    forall|i: int| 0 <= i < text.len() ==> #[trigger] text[i] != '\0'
+}
+
+/// CRAWL-3: 商品 ID があり、文章が2万字以下で、空白でない文字を含み、NUL を含まなければ保存できる。
 pub open spec fn the_text_can_be_saved(id: Seq<char>, text: Seq<char>) -> bool {
     &&& id.len() >= 1
-    &&& 1 <= text.len() <= longest_text()
+    &&& text.len() <= longest_text()
+    &&& has_something_to_read(text)
+    &&& holds_no_nul(text)
 }
 
 /// The answer says whether the text can be saved.
@@ -60,12 +87,16 @@ pub open spec fn the_next_read_follows_the_priority(
 #[verifier::external_body]
 pub fn can_save_text(id: &str, text: &str) -> (answer: bool)
     ensures
-        // 文章が空か2万字超なら、何も保存しない
+        // 文章が空白だけか、NUL を含むか、2万字超なら、何も保存しない
         the_answer_says_whether_the_text_can_be_saved(answer, id@, text@),
 {
     unimplemented!()
 }
 
+/// `arrivals_due`: the new arrivals have not been read for their interval.
+/// `room_for_others`: today's requests left exceed those kept for the new arrivals.
+/// `detail_waiting`: some product has no saved text and was not tried today.
+/// `work_waiting`: some work's listing is due.
 // TRUSTED: planning stub; proven after the plan is approved.
 #[verifier::external_body]
 pub fn next_read(
@@ -105,13 +136,34 @@ mod spots {
             let id = "1"@;
             let text = |n: nat| Seq::new(n, |i: int| 'a');
             assert(!the_text_can_be_saved(id, text(0)));
+            assert(text(1)[0] == 'a');
             assert(the_text_can_be_saved(id, text(1)));
+            assert(text(20_000)[0] == 'a');
             assert(the_text_can_be_saved(id, text(20_000)));
             assert(!the_text_can_be_saved(id, text(20_001)));
             assert(!the_text_can_be_saved(Seq::<char>::empty(), text(1)));
             assert(the_answer_says_whether_the_text_can_be_saved(true, id, text(1)));
             assert(!the_answer_says_whether_the_text_can_be_saved(true, id, text(0)));
             assert(the_answer_says_whether_the_text_can_be_saved(false, id, text(0)));
+        }
+    }
+
+    /// pdd_spot: a text of line breaks and spaces only, or with a NUL, can't be saved.
+    #[test]
+    fn spot_a_blank_text_is_not_saved() {
+        proof {
+            reveal_strlit("1");
+            let id = "1"@;
+            assert(!the_text_can_be_saved(id, seq!['\n']));
+            assert(!the_text_can_be_saved(id, seq![' ', '\u{3000}', '\r', '\n']));
+            assert(!the_text_can_be_saved(id, seq!['a', '\0']));
+            assert(!the_text_can_be_saved(id, seq!['\0', 'a']));
+            // the ends of each range of blank characters
+            assert(is_blank('\t') && is_blank('\r'));
+            assert(is_blank('\u{2000}') && is_blank('\u{200a}'));
+            let spaced = seq!['\n', 'a', '\n'];
+            assert(!is_blank(spaced[1]));
+            assert(the_text_can_be_saved(id, spaced));
         }
     }
 

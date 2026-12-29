@@ -184,17 +184,18 @@ pub fn page_text(page: &DetailPage) -> (text: String)
     unimplemented!()
 }
 
-// TRUSTED: planning stub. To be: writes the page's text and the day it was read to the one offer
-// of this product and changes no other column; returns true only when exactly that row was written
-// and the commit was confirmed. After a lost answer to COMMIT the text may be saved although it
-// returns false. Tests on PostgreSQL check it.
+// TRUSTED: planning stub. To be: writes the page's text to the one `amnibus` offer of this product
+// and changes no other column (the caller records the try and its day before the fetch); returns
+// true only when exactly that row was written and the commit was confirmed. After a lost answer to
+// COMMIT the text may be saved although it returns false. The `ensures` states none of this; tests
+// on PostgreSQL check it.
 #[verifier::external_body]
 pub async fn save_detail(crawler: &mut Crawler, product_id: &str, page: &DetailPage) -> (committed:
     bool)
     requires
         the_page_is_ready_to_save(product_id@, page.product(), page.text()),
     ensures
-        // 保存は、その商品の1件だけに文章と読んだ日を書き、ほかの項目を変えない
+        // 保存は、その商品の1件だけに文章を書き、ほかの項目を変えない
         the_detail_save_was_recorded(
             old(crawler).detail_steps(),
             final(crawler).detail_steps(),
@@ -212,7 +213,7 @@ pub async fn save_detail(crawler: &mut Crawler, product_id: &str, page: &DetailP
 pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: DetailOutcome)
     ensures
         // ページを読めないか、別の商品のページなら、何も保存しない
-        // 文章が空か2万字超なら、何も保存しない
+        // 文章が空白だけか、NUL を含むか、2万字超なら、何も保存しない
         // 保存は頼んだ商品にそのページの文章で1回だけ呼び、「成功」はコミットできたときだけ返す
         the_detail_outcome_reports_the_steps_that_ran(
             outcome,
@@ -286,6 +287,7 @@ mod spots {
             reveal_strlit("2");
             reveal_strlit("a");
             let (one, two, text) = ("1"@, "2"@, "a"@);
+            assert(text[0] == 'a');
             assert(one[0] != two[0]);
             assert(!the_page_is_ready_to_save(one, two, text));
             assert(the_page_is_ready_to_save(one, one, text));
@@ -314,6 +316,7 @@ mod spots {
             reveal_strlit("1");
             reveal_strlit("a");
             let (asked, text) = ("1"@, "a"@);
+            assert(text[0] == 'a');
             let failed = seq![
                 DetailStep::Fetched(asked, Some((asked, text))),
                 DetailStep::Saved(asked, text, false),
@@ -355,6 +358,7 @@ mod spots {
             reveal_strlit("1");
             reveal_strlit("a");
             let (asked, text) = ("1"@, "a"@);
+            assert(text[0] == 'a');
             let empty = Seq::<char>::empty();
             let ours = seq![DetailStep::Fetched(asked, Some((asked, text)))];
             assert(!the_detail_steps_of_the_outcome(DetailOutcome::OtherProduct, ours, asked)) by {
