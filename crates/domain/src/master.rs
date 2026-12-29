@@ -115,7 +115,8 @@ pub open spec fn each_key_is_written_at_most_once(
         ) ==> c == d
 }
 
-/// IMPORT-6: 同じキーの項目が複数あるときは、先に並ぶ(優先する出典の)ものを書き込む。
+/// IMPORT-6: 同じキーの項目が複数あるときは、登録できる項目のうち、先に並ぶ(優先する出典の)ものを
+/// 書き込む。
 pub open spec fn the_first_writable_item_of_a_key_is_written(
     fetched: Seq<Record>,
     parents: Seq<Seq<char>>,
@@ -772,6 +773,77 @@ mod spots {
             }
         }
         runtime_assert(changes.len() == 1);
+    }
+
+    /// pdd_spot: an earlier record that cannot be written gives way to the next one.
+    #[test]
+    fn spot_an_unwritable_record_does_not_win() {
+        let existing: Vec<MasterKey> = Vec::new();
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", ""));
+        fetched.push(record("w", "a", "A"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
+        proof {
+            reveal_strlit("w");
+            reveal_strlit("a");
+            reveal_strlit("A");
+            reveal_strlit("");
+            assert(texts(parents@)[0] == "w"@);
+            assert(fetched@[0].name@.len() == 0);
+        }
+        let changes = plan_changes(&existing, &fetched, &parents);
+        proof {
+            assert(texts(parents@).contains(fetched@[1].key.scope@));
+            assert(is_writable(fetched@[1], texts(parents@)));
+            if changes@.len() >= 2 {
+                assert(same_key(fetched@[changes@[0].item_index()].key, fetched@[changes@[1].item_index()].key));
+            }
+            if changes@.len() >= 1 {
+                assert(is_writable(fetched@[changes@[0].item_index()], texts(parents@)));
+            }
+        }
+        runtime_assert(changes.len() == 1);
+        match changes[0] {
+            Change::Insert { item } => runtime_assert(item == 1),
+            _ => runtime_assert(false),
+        }
+    }
+
+    /// pdd_refute: the unwritable record is not the one written.
+    #[cfg(pdd_refute = "writes_the_unwritable_record")]
+    #[test]
+    fn refute_writes_the_unwritable_record() {
+        let existing: Vec<MasterKey> = Vec::new();
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", ""));
+        fetched.push(record("w", "a", "A"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
+        proof {
+            reveal_strlit("w");
+            reveal_strlit("a");
+            reveal_strlit("A");
+            reveal_strlit("");
+            assert(texts(parents@)[0] == "w"@);
+            assert(fetched@[0].name@.len() == 0);
+        }
+        let changes = plan_changes(&existing, &fetched, &parents);
+        proof {
+            assert(texts(parents@).contains(fetched@[1].key.scope@));
+            assert(is_writable(fetched@[1], texts(parents@)));
+            if changes@.len() >= 2 {
+                assert(same_key(fetched@[changes@[0].item_index()].key, fetched@[changes@[1].item_index()].key));
+            }
+            if changes@.len() >= 1 {
+                assert(is_writable(fetched@[changes@[0].item_index()], texts(parents@)));
+            }
+        }
+        runtime_assert(changes.len() == 1);
+        match changes[0] {
+            Change::Insert { item } => runtime_assert(item == 0),
+            _ => runtime_assert(false),
+        }
     }
 
     } // verus!

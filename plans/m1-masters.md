@@ -22,7 +22,7 @@
 | 団体の見出し | 「その他の登場人物」などは除外語で落とす | 漏れは M7 の管理画面で消す |
 | 名前の変更 | 記事で名前が変わると、別の行が増える。古い行は残す | 削除しないことを優先する。統合は M7 |
 | 同じ作品の同姓同名 | 1件にまとまる | まれ |
-| 複数の作品に出るキャラクター | 「主な作品」を1つ決めて1件にし、ほかの作品は `character_works` でつなぐ。Wikipedia は記事の作品、Wikidata は日本語版の記事がある最初の作品(なければ ID が最小の作品)を主な作品にする | 現行も主な作品と関連作品を持つ |
+| 複数の作品に出るキャラクター | 1つの出典が複数の作品を挙げるときは、「主な作品」を1つ決め、ほかは `character_works` でつなぐ。Wikidata の項目は、同じ名前の Wikipedia の項目が挙げた作品のどれかにあれば、その作品にそろえる。そうでなければ、日本語版の記事がある最初の作品(なければ ID が最小の作品)。**別々の記事に載るキャラクターは、別の行になる**(統合は M7) | 同じ名前だけでは同じ人物と判断できない |
 | 出典が重なるとき | 先に並ぶ出典(Wikipedia)の名前を使う。読みなどの空欄は、後の出典で埋める | 指示のとおり Wikipedia を基本にする |
 | im@sparql | M1 では使わない | 指示のとおり |
 | データのコミット | しない。`data/` は作らない | Wikipedia は CC BY-SA |
@@ -40,7 +40,7 @@
 | IMPORT-4 | 書き込むのは、名前が 1〜200 文字で、ID が空でなく、所属先の作品がある項目だけ | `only_writable_items_are_written` | 同上 |
 | (取りこぼしなし) | 登録できる項目のキーは、すべて書き込む | `every_writable_key_is_written` | 同上 |
 | IMPORT-5 | 同じキーへの書き込みは1回だけ | `each_key_is_written_at_most_once` | 同上 |
-| IMPORT-6 | 同じキーの項目が複数あるときは、先に並ぶものを書き込む | `the_first_writable_item_of_a_key_is_written` | 同上 |
+| IMPORT-6 | 同じキーの項目が複数あるときは、登録できる項目のうち、先に並ぶものを書き込む | `the_first_writable_item_of_a_key_is_written` | 同上 |
 | (所属先) | 保存後に行がある作品の ID を、過不足なく返す | `lists_exactly_the_works_after_saving` | `work_ids` |
 | (所属先) | 作品の所属先は、空のスコープだけ | `is_the_root_scope_alone` | `root_scope` |
 | (前提) | 渡す行のキーは重ならない(`requires`) | `no_two_rows_share_a_key` | `plan_changes` の呼び出し側 |
@@ -51,7 +51,7 @@
 
 | 前提 | spec 関数(`ensures`) | 確認方法 |
 | --- | --- | --- |
-| `fetch_masters` は、すべての取得に成功したときだけ項目を返し、Wikipedia の項目を先に並べる | `the_fetch_was_recorded` | 代役のサーバーを使うテスト |
+| `fetch_masters` は、すべての取得に成功したときだけ項目を返し、Wikipedia の項目を先に並べる。Wikidata の項目の主な作品は、上の決まりでそろえる(繰り返し取り込んでも同じになる) | `the_fetch_was_recorded` | 代役のサーバーを使うテスト |
 | `begin_import` は、1つのトランザクションを開き、ほかの取り込みを排他する。読んだ行のキーは重ならない | `the_load_was_recorded`、`rows_of_every_kind_have_distinct_keys` | 一意制約と結合テスト |
 | `existing_keys` と `fetched_records` は、読んだ行と取得した項目をそのまま返す | `is_the_rows_of`、`is_the_records_of` | 結合テスト、fixture |
 | `save_changes` は、渡された変更をそのトランザクションで書き、コミット後にだけ真を返す | `the_save_was_recorded` | 実物の PostgreSQL を使う結合テスト |
