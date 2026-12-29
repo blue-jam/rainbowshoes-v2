@@ -1053,3 +1053,21 @@ async fn a_redirect_to_a_challenge_stops_the_crawl(pool: PgPool) {
     ));
     assert!(stopped(&pool).await);
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn every_quoted_name_counts_toward_naming_a_work(pool: PgPool) {
+    let (world, base) = serve().await;
+    add_work(&pool, "Q1", "作品1", None).await;
+    add_work(&pool, "Q9", "作品9", None).await;
+    let title: String = (1..=9).map(|n| format!("「作品{n}」")).collect();
+    let listed = [entry(1, "缶バッジ", "IN_STOCK", &title)];
+    put(&world, "/products/list", StatusCode::OK, &arrivals(&listed));
+    assert!(matches!(
+        crawl(&mut crawler(&pool, &base)).await,
+        CrawlOutcome::Committed
+    ));
+    assert_eq!(
+        offers(&pool).await,
+        [row("1", "缶バッジ", None, Some(1100), "on_sale")]
+    );
+}

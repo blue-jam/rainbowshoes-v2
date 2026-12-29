@@ -23,8 +23,6 @@ const MOST_ENTRIES: usize = 500;
 /// characters at most, and the classification adds words around it.
 const LONGEST_TITLE: usize = 400;
 const LONGEST_IDS: usize = 200;
-/// The most quoted names one classification gives.
-const MOST_QUOTES: usize = 8;
 
 /// The address people see for a product.
 pub fn product_url(id: &str) -> String {
@@ -265,9 +263,6 @@ pub fn work_labels(title: &str) -> Vec<String> {
             };
             labels.push(quoted.trim().to_owned());
             rest = after;
-            if labels.len() > MOST_QUOTES {
-                break;
-            }
         }
     }
     labels.retain(|label| !label.is_empty());
