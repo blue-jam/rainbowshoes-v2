@@ -5,7 +5,9 @@ pub mod db;
 pub mod health;
 pub mod http;
 pub mod import;
+pub mod masters;
 pub mod runtime;
+pub mod schedule;
 
 #[cfg(verus_only)]
 mod verus_specs;

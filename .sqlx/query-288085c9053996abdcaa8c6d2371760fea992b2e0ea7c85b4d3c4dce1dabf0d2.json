@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COALESCE(max(updated_at) > now() - interval '7 days', false) AS \"recent!\"\n           FROM works",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "recent!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "288085c9053996abdcaa8c6d2371760fea992b2e0ea7c85b4d3c4dce1dabf0d2"
+}

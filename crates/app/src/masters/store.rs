@@ -1,0 +1,359 @@
+//! The master tables in PostgreSQL.
+
+use std::collections::HashMap;
+
+use anyhow::ensure;
+use rainbowshoes_domain::master::{Change, MasterKey};
+use sqlx::{PgPool, Postgres, Transaction};
+
+use super::{Entry, Masters};
+
+/// Any constant: it names the lock that keeps two imports apart.
+const IMPORT_LOCK: i64 = 0x5261_696e_626f_7773;
+
+/// An open transaction that holds the import lock, and the keys it read.
+pub struct Loaded {
+    transaction: Transaction<'static, Postgres>,
+    pub works: Vec<MasterKey>,
+    pub characters: Vec<MasterKey>,
+    pub groups: Vec<MasterKey>,
+}
+
+/// Whether an import committed within the last week. Every import refreshes the works it lists.
+pub async fn imported_this_week(pool: &PgPool) -> sqlx::Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT COALESCE(max(updated_at) > now() - interval '7 days', false) AS "recent!"
+           FROM works"#
+    )
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn begin(pool: &PgPool) -> sqlx::Result<Loaded> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query!("SELECT pg_advisory_xact_lock($1)", IMPORT_LOCK)
+        .execute(&mut *transaction)
+        .await?;
+    // `query_as!` reads straight into the key type, so no anonymous row type is generated.
+    let works = sqlx::query_as!(
+        MasterKey,
+        r#"SELECT '' AS "scope!", wikidata_id AS id FROM works"#
+    )
+    .fetch_all(&mut *transaction)
+    .await?;
+    let characters = sqlx::query_as!(
+        MasterKey,
+        "SELECT w.wikidata_id AS scope, c.normalized_name AS id
+         FROM characters c JOIN works w ON w.id = c.work_id"
+    )
+    .fetch_all(&mut *transaction)
+    .await?;
+    let groups = sqlx::query_as!(
+        MasterKey,
+        "SELECT w.wikidata_id AS scope, g.normalized_name AS id
+         FROM character_groups g JOIN works w ON w.id = g.work_id"
+    )
+    .fetch_all(&mut *transaction)
+    .await?;
+    Ok(Loaded {
+        transaction,
+        works,
+        characters,
+        groups,
+    })
+}
+
+/// The rows to write, column by column.
+#[derive(Default)]
+struct Columns {
+    scopes: Vec<String>,
+    ids: Vec<String>,
+    names: Vec<String>,
+    urls: Vec<String>,
+    family_names: Vec<Option<String>>,
+    given_names: Vec<Option<String>>,
+    readings: Vec<Option<String>>,
+}
+
+impl Columns {
+    fn push(&mut self, key: &MasterKey, entry: &Entry) {
+        self.scopes.push(key.scope.clone());
+        self.ids.push(key.id.clone());
+        self.names.push(entry.name.clone());
+        self.urls.push(entry.source_url.clone());
+        self.family_names.push(entry.family_name.clone());
+        self.given_names.push(entry.given_name.clone());
+        self.readings.push(entry.reading.clone());
+    }
+}
+
+/// (scope, id, value): one alias, work link or member of the row with that key.
+#[derive(Default)]
+struct Links {
+    scopes: Vec<String>,
+    ids: Vec<String>,
+    values: Vec<String>,
+}
+
+impl Links {
+    fn extend(&mut self, entry: &Entry, values: &[String]) {
+        for value in values {
+            self.scopes.push(entry.scope.clone());
+            self.ids.push(entry.id.clone());
+            self.values.push(value.clone());
+        }
+    }
+}
+
+/// The rows of one kind: what the changes add and what they refresh, each filled in from the later
+/// entries with the same key, and the links of every entry whose key is written.
+struct Plan {
+    inserts: Columns,
+    updates: Columns,
+    aliases: Links,
+    works: Links,
+    members: Links,
+}
+
+fn plan(entries: &[Entry], existing: &[MasterKey], changes: &[Change]) -> Plan {
+    let mut same_key: HashMap<(&str, &str), Vec<&Entry>> = HashMap::new();
+    for entry in entries {
+        same_key
+            .entry((&entry.scope, &entry.id))
+            .or_default()
+            .push(entry);
+    }
+    let mut plan = Plan {
+        inserts: Columns::default(),
+        updates: Columns::default(),
+        aliases: Links::default(),
+        works: Links::default(),
+        members: Links::default(),
+    };
+    for change in changes {
+        let (item, row) = match *change {
+            Change::Insert { item } => (item, None),
+            Change::Update { row, item } => (item, Some(row)),
+        };
+        let mut merged = entries[item].clone();
+        for other in &same_key[&(merged.scope.as_str(), merged.id.as_str())] {
+            merged.family_name = merged.family_name.take().or(other.family_name.clone());
+            merged.given_name = merged.given_name.take().or(other.given_name.clone());
+            merged.reading = merged.reading.take().or(other.reading.clone());
+            plan.aliases.extend(other, &other.aliases);
+            plan.works.extend(other, &other.works);
+            plan.members.extend(other, &other.members);
+        }
+        match row {
+            None => plan.inserts.push(&entries[item].record().key, &merged),
+            Some(row) => plan.updates.push(&existing[row], &merged),
+        }
+    }
+    plan
+}
+
+/// Writes the planned changes in the transaction and commits. Nothing is ever deleted.
+pub async fn save(
+    loaded: Loaded,
+    masters: &Masters,
+    works: &[Change],
+    characters: &[Change],
+    groups: &[Change],
+) -> anyhow::Result<()> {
+    let works = plan(&masters.works, &loaded.works, works);
+    let characters = plan(&masters.characters, &loaded.characters, characters);
+    let groups = plan(&masters.groups, &loaded.groups, groups);
+    let mut transaction = loaded.transaction;
+    tracing::info!(
+        new_works = works.inserts.ids.len(),
+        updated_works = works.updates.ids.len(),
+        new_characters = characters.inserts.ids.len(),
+        updated_characters = characters.updates.ids.len(),
+        new_groups = groups.inserts.ids.len(),
+        updated_groups = groups.updates.ids.len(),
+        "Writing masters"
+    );
+    save_works(&mut transaction, &works).await?;
+    save_characters(&mut transaction, &characters).await?;
+    save_groups(&mut transaction, &groups).await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Each listed row must be written: a statement that skips one would report a false success.
+fn all_written(written: u64, listed: usize) -> anyhow::Result<()> {
+    ensure!(
+        usize::try_from(written) == Ok(listed),
+        "wrote {written} of {listed} rows"
+    );
+    Ok(())
+}
+
+async fn save_works(
+    transaction: &mut Transaction<'static, Postgres>,
+    plan: &Plan,
+) -> anyhow::Result<()> {
+    let rows = &plan.inserts;
+    let done = sqlx::query!(
+        "INSERT INTO works (wikidata_id, name, source_url)
+         SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[])",
+        &rows.ids,
+        &rows.names,
+        &rows.urls,
+    )
+    .execute(&mut **transaction)
+    .await?;
+    all_written(done.rows_affected(), rows.ids.len())?;
+    let rows = &plan.updates;
+    let done = sqlx::query!(
+        "UPDATE works w SET name = u.name, source_url = u.url, updated_at = now()
+         FROM UNNEST($1::text[], $2::text[], $3::text[]) AS u(id, name, url)
+         WHERE w.wikidata_id = u.id",
+        &rows.ids,
+        &rows.names,
+        &rows.urls,
+    )
+    .execute(&mut **transaction)
+    .await?;
+    all_written(done.rows_affected(), rows.ids.len())?;
+    sqlx::query!(
+        "INSERT INTO work_nicknames (work_id, name)
+         SELECT w.id, u.name
+         FROM UNNEST($1::text[], $2::text[]) AS u(id, name)
+         JOIN works w ON w.wikidata_id = u.id
+         ON CONFLICT DO NOTHING",
+        &plan.aliases.ids,
+        &plan.aliases.values,
+    )
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
+}
+
+async fn save_characters(
+    transaction: &mut Transaction<'static, Postgres>,
+    plan: &Plan,
+) -> anyhow::Result<()> {
+    let rows = &plan.inserts;
+    let done = sqlx::query!(
+        "INSERT INTO characters
+             (work_id, normalized_name, name, family_name, given_name, reading, source_url)
+         SELECT w.id, u.id, u.name, u.family_name, u.given_name, u.reading, u.url
+         FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+                     $7::text[])
+              AS u(work, id, name, family_name, given_name, reading, url)
+         JOIN works w ON w.wikidata_id = u.work",
+        &rows.scopes,
+        &rows.ids,
+        &rows.names,
+        &rows.family_names as &[Option<String>],
+        &rows.given_names as &[Option<String>],
+        &rows.readings as &[Option<String>],
+        &rows.urls,
+    )
+    .execute(&mut **transaction)
+    .await?;
+    all_written(done.rows_affected(), rows.ids.len())?;
+    let rows = &plan.updates;
+    let done = sqlx::query!(
+        "UPDATE characters c SET
+             name = u.name,
+             family_name = COALESCE(u.family_name, c.family_name),
+             given_name = COALESCE(u.given_name, c.given_name),
+             reading = COALESCE(u.reading, c.reading),
+             source_url = u.url,
+             updated_at = now()
+         FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+                     $7::text[])
+              AS u(work, id, name, family_name, given_name, reading, url),
+              works w
+         WHERE w.wikidata_id = u.work AND c.work_id = w.id AND c.normalized_name = u.id",
+        &rows.scopes,
+        &rows.ids,
+        &rows.names,
+        &rows.family_names as &[Option<String>],
+        &rows.given_names as &[Option<String>],
+        &rows.readings as &[Option<String>],
+        &rows.urls,
+    )
+    .execute(&mut **transaction)
+    .await?;
+    all_written(done.rows_affected(), rows.ids.len())?;
+    sqlx::query!(
+        "INSERT INTO character_aliases (character_id, name)
+         SELECT c.id, u.value
+         FROM UNNEST($1::text[], $2::text[], $3::text[]) AS u(work, id, value)
+         JOIN works w ON w.wikidata_id = u.work
+         JOIN characters c ON c.work_id = w.id AND c.normalized_name = u.id
+         ON CONFLICT DO NOTHING",
+        &plan.aliases.scopes,
+        &plan.aliases.ids,
+        &plan.aliases.values,
+    )
+    .execute(&mut **transaction)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO character_works (character_id, work_id)
+         SELECT c.id, other.id
+         FROM UNNEST($1::text[], $2::text[], $3::text[]) AS u(work, id, value)
+         JOIN works w ON w.wikidata_id = u.work
+         JOIN characters c ON c.work_id = w.id AND c.normalized_name = u.id
+         JOIN works other ON other.wikidata_id = u.value
+         ON CONFLICT DO NOTHING",
+        &plan.works.scopes,
+        &plan.works.ids,
+        &plan.works.values,
+    )
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
+}
+
+async fn save_groups(
+    transaction: &mut Transaction<'static, Postgres>,
+    plan: &Plan,
+) -> anyhow::Result<()> {
+    let rows = &plan.inserts;
+    let done = sqlx::query!(
+        "INSERT INTO character_groups (work_id, normalized_name, name, source_url)
+         SELECT w.id, u.id, u.name, u.url
+         FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[]) AS u(work, id, name, url)
+         JOIN works w ON w.wikidata_id = u.work",
+        &rows.scopes,
+        &rows.ids,
+        &rows.names,
+        &rows.urls,
+    )
+    .execute(&mut **transaction)
+    .await?;
+    all_written(done.rows_affected(), rows.ids.len())?;
+    let rows = &plan.updates;
+    let done = sqlx::query!(
+        "UPDATE character_groups g SET name = u.name, source_url = u.url, updated_at = now()
+         FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[]) AS u(work, id, name, url),
+              works w
+         WHERE w.wikidata_id = u.work AND g.work_id = w.id AND g.normalized_name = u.id",
+        &rows.scopes,
+        &rows.ids,
+        &rows.names,
+        &rows.urls,
+    )
+    .execute(&mut **transaction)
+    .await?;
+    all_written(done.rows_affected(), rows.ids.len())?;
+    sqlx::query!(
+        "INSERT INTO group_members (group_id, character_id)
+         SELECT g.id, c.id
+         FROM UNNEST($1::text[], $2::text[], $3::text[]) AS u(work, id, value)
+         JOIN works w ON w.wikidata_id = u.work
+         JOIN character_groups g ON g.work_id = w.id AND g.normalized_name = u.id
+         JOIN characters c ON c.work_id = w.id AND c.normalized_name = u.value
+         ON CONFLICT DO NOTHING",
+        &plan.members.scopes,
+        &plan.members.ids,
+        &plan.members.values,
+    )
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
+}

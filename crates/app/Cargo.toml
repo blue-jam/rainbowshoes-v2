@@ -11,11 +11,14 @@ default-run = "api"
 anyhow.workspace = true
 axum.workspace = true
 rainbowshoes-domain = { path = "../domain" }
+reqwest.workspace = true
+rustls.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+unicode-normalization.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 vstd.workspace = true

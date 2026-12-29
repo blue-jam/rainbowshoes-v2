@@ -1,11 +1,10 @@
 //! What an import of works, characters and groups writes.
 
+// The approved signatures take `&Vec`, and the verified code builds lists with `push`.
+#![allow(clippy::ptr_arg, clippy::vec_init_then_push)]
+
 use vstd::hash_map::StringHashMap;
 use vstd::prelude::*;
-#[cfg(verus_only)]
-use vstd::string::StrSliceExecFns;
-#[cfg(verus_only)]
-use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -326,21 +325,18 @@ impl KeyIndex {
         let ghost before = *self;
         let position = self.keys.len();
         let mut bucket: Vec<usize> = Vec::new();
-        match self.by_id.get(key.id.as_str()) {
-            Some(old_bucket) => {
-                let mut j: usize = 0;
-                while j < old_bucket.len()
-                    invariant
-                        j <= old_bucket.len(),
-                        bucket@ =~= old_bucket@.take(j as int),
-                    decreases old_bucket.len() - j,
-                {
-                    bucket.push(old_bucket[j]);
-                    j += 1;
-                }
-                assert(bucket@ =~= old_bucket@);
-            },
-            None => {},
+        if let Some(old_bucket) = self.by_id.get(key.id.as_str()) {
+            let mut j: usize = 0;
+            while j < old_bucket.len()
+                invariant
+                    j <= old_bucket.len(),
+                    bucket@ =~= old_bucket@.take(j as int),
+                decreases old_bucket.len() - j,
+            {
+                bucket.push(old_bucket[j]);
+                j += 1;
+            }
+            assert(bucket@ =~= old_bucket@);
         }
         let ghost copied = bucket@;
         bucket.push(position);
@@ -408,7 +404,10 @@ impl KeyIndex {
                     #[trigger] self.keys@[p],
                     *key,
                 ) by {
+                    // A position in the list fits in a `usize`, so the cast below is exact.
+                    assert(self.keys@.len() == self.keys.len());
                     if self.keys@[p].id@ == key.id@ {
+                        assert(bucket@.contains(p as usize));
                         let k = choose|k: int| 0 <= k < bucket@.len() && bucket@[k] == p as usize;
                         assert(!same_key(self.keys@[bucket@[k] as int], *key));
                     }
@@ -537,12 +536,12 @@ pub fn plan_changes(existing: &Vec<MasterKey>, fetched: &Vec<Record>, parents: &
         let ghost written_before = written;
         if writable {
             match written.find(&record.key) {
-                Some(c) => {
+                Some(_c) => {
                     assert(same_key(
-                        fetched@[changes@[c as int].item_index()].key,
+                        fetched@[changes@[_c as int].item_index()].key,
                         fetched@[i as int].key,
                     )) by {
-                        assert(same_key(written.keys@[c as int], fetched@[changes@[c as int].item_index()].key));
+                        assert(same_key(written.keys@[_c as int], fetched@[changes@[_c as int].item_index()].key));
                     }
                 },
                 None => {
@@ -628,6 +627,8 @@ pub fn plan_changes(existing: &Vec<MasterKey>, fetched: &Vec<Record>, parents: &
 } // verus!
 
 #[cfg(test)]
+// The approved examples stay as written, in the forms Verus reads.
+#[allow(clippy::len_zero)]
 mod spots {
     use super::*;
     use vstd::pervasive::runtime_assert;

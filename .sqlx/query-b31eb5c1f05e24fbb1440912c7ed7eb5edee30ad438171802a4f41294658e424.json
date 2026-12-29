@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO group_members (group_id, character_id)\n         SELECT g.id, c.id\n         FROM UNNEST($1::text[], $2::text[], $3::text[]) AS u(work, id, value)\n         JOIN works w ON w.wikidata_id = u.work\n         JOIN character_groups g ON g.work_id = w.id AND g.normalized_name = u.id\n         JOIN characters c ON c.work_id = w.id AND c.normalized_name = u.value\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b31eb5c1f05e24fbb1440912c7ed7eb5edee30ad438171802a4f41294658e424"
+}

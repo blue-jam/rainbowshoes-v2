@@ -1,7 +1,14 @@
 //! Brings works, characters and groups in from Wikidata and Japanese Wikipedia.
 
+// The approved signature of `save_changes` takes `&Vec`.
+#![allow(clippy::ptr_arg)]
+
 use vstd::prelude::*;
 
+use crate::db::Db;
+use crate::masters::fetch::{Sources, fetch};
+use crate::masters::http::PoliteClient;
+use crate::masters::{Entry, Masters, store};
 use rainbowshoes_domain::master::{Change, MasterKey, Record, plan_changes, root_scope, work_ids};
 #[cfg(verus_only)]
 use rainbowshoes_domain::master::{
@@ -39,21 +46,23 @@ pub enum ImportOutcome {
 // TRUSTED: opaque to Verus. Only the adapters below can touch what it holds.
 #[verifier::external_body]
 pub struct Importer {
-    _sources: (),
+    db: Db,
+    client: PoliteClient,
+    sources: Sources,
 }
 
 /// Everything one run fetched.
 // TRUSTED: opaque to Verus; only the adapters below read it.
 #[verifier::external_body]
 pub struct Batch {
-    _records: (),
+    masters: Masters,
 }
 
 /// An open database transaction and the rows it saw.
 // TRUSTED: opaque to Verus; only the adapters below read it.
 #[verifier::external_body]
 pub struct Snapshot {
-    _transaction: (),
+    loaded: store::Loaded,
 }
 
 impl Importer {
@@ -171,50 +180,79 @@ pub open spec fn the_save_was_recorded(before: Seq<Step>, after: Seq<Step>, ok: 
     exactly_these_steps_ran(before, after, seq![Step::Saved(ok)])
 }
 
-// TRUSTED: planning stub. Returns a batch only when every request and page succeeded, lists
-// Wikipedia's records before Wikidata's, and picks each primary work as plans/m1-masters.md says,
-// only among works that get a row. The `ensures` states none of this. Tested against stand-in
-// servers and fixtures, a character listed under a manga and an anime among them.
+// TRUSTED: returns a batch only when every request and page succeeded, lists Wikipedia's records
+// before Wikidata's, and picks each primary work as plans/m1-masters.md says, only among works that
+// get a row (masters/fetch.rs, masters/assemble.rs). The `ensures` states none of this. Tested
+// against stand-in servers in tests/import.rs.
 #[verifier::external_body]
 pub async fn fetch_masters(importer: &mut Importer) -> (batch: Option<Batch>)
     ensures
         the_fetch_was_recorded(old(importer).steps(), final(importer).steps(), batch is Some),
 {
-    unimplemented!()
+    match fetch(&importer.client, &importer.sources).await {
+        Ok(masters) => {
+            tracing::info!(
+                works = masters.works.len(),
+                characters = masters.characters.len(),
+                groups = masters.groups.len(),
+                "Fetched masters"
+            );
+            Some(Batch { masters })
+        }
+        Err(error) => {
+            tracing::error!(error = %format!("{error:#}"), "Fetching masters failed");
+            None
+        }
+    }
 }
 
-// TRUSTED: planning stub. Opens one transaction, locks out other imports and reads the keys;
-// unique constraints keep them apart. Tested on PostgreSQL.
+// TRUSTED: opens one transaction, locks out other imports and reads the keys (masters/store.rs);
+// unique constraints keep them apart. Tested on PostgreSQL in tests/import.rs.
 #[verifier::external_body]
 pub async fn begin_import(importer: &mut Importer) -> (snapshot: Option<Snapshot>)
     ensures
         the_load_was_recorded(old(importer).steps(), final(importer).steps(), snapshot is Some),
         rows_of_every_kind_have_distinct_keys(snapshot),
 {
-    unimplemented!()
+    match store::begin(importer.db.pool()).await {
+        Ok(loaded) => Some(Snapshot { loaded }),
+        Err(error) => {
+            tracing::error!(%error, "Loading the current masters failed");
+            None
+        }
+    }
 }
 
-// TRUSTED: planning stub. Lists the snapshot's keys; tested on PostgreSQL.
+// TRUSTED: copies the snapshot's keys; tested on PostgreSQL in tests/import.rs.
 #[verifier::external_body]
 pub fn existing_keys(snapshot: &Snapshot, kind: Kind) -> (keys: Vec<MasterKey>)
     ensures
         is_the_rows_of(keys@, *snapshot, kind),
 {
-    unimplemented!()
+    match kind {
+        Kind::Work => snapshot.loaded.works.clone(),
+        Kind::Character => snapshot.loaded.characters.clone(),
+        Kind::Group => snapshot.loaded.groups.clone(),
+    }
 }
 
-// TRUSTED: planning stub. Lists the batch's records; tested with fixtures.
+// TRUSTED: copies the batch's records in order; tested with stand-in servers in tests/import.rs.
 #[verifier::external_body]
 pub fn fetched_records(batch: &Batch, kind: Kind) -> (records: Vec<Record>)
     ensures
         is_the_records_of(records@, *batch, kind),
 {
-    unimplemented!()
+    let entries = match kind {
+        Kind::Work => &batch.masters.works,
+        Kind::Character => &batch.masters.characters,
+        Kind::Group => &batch.masters.groups,
+    };
+    entries.iter().map(Entry::record).collect()
 }
 
-// TRUSTED: planning stub. Writes the changes, aliases, links and memberships in the snapshot's
-// transaction, deletes nothing, keeps a value when the new one is empty, and returns true only
-// after the commit. Tested on PostgreSQL.
+// TRUSTED: writes the changes, aliases, links and memberships in the snapshot's transaction,
+// deletes nothing, keeps a value when the new one is empty, and returns true only after the commit
+// (masters/store.rs). Tested on PostgreSQL in tests/import.rs.
 #[verifier::external_body]
 pub async fn save_changes(
     importer: &mut Importer,
@@ -229,12 +267,21 @@ pub async fn save_changes(
     ensures
         the_save_was_recorded(old(importer).steps(), final(importer).steps(), committed),
 {
-    unimplemented!()
+    // Only the steps the proofs record go through the importer: the transaction has the connection.
+    let _ = importer;
+    match store::save(snapshot.loaded, &batch.masters, works, characters, groups).await {
+        Ok(()) => {
+            tracing::info!("Master import committed");
+            true
+        }
+        Err(error) => {
+            tracing::error!(error = %format!("{error:#}"), "Master import failed; nothing was saved");
+            false
+        }
+    }
 }
 
 /// One import run.
-// TRUSTED: planning stub, not implemented yet. pdd-prove removes this and proves the body.
-#[verifier::external_body]
 pub async fn import_masters(importer: &mut Importer) -> (outcome: ImportOutcome)
     ensures
         the_outcome_reports_the_steps_that_ran(
@@ -243,7 +290,45 @@ pub async fn import_masters(importer: &mut Importer) -> (outcome: ImportOutcome)
             final(importer).steps(),
         ),
 {
-    unimplemented!()
+    let batch = match fetch_masters(importer).await {
+        Some(batch) => batch,
+        None => return ImportOutcome::FetchFailed,
+    };
+    let snapshot = match begin_import(importer).await {
+        Some(snapshot) => snapshot,
+        None => return ImportOutcome::LoadFailed,
+    };
+    let existing_works = existing_keys(&snapshot, Kind::Work);
+    let fetched_works = fetched_records(&batch, Kind::Work);
+    let scopes = root_scope();
+    let works = plan_changes(&existing_works, &fetched_works, &scopes);
+    let parents = work_ids(&existing_works, &fetched_works, &works);
+    let characters = plan_changes(
+        &existing_keys(&snapshot, Kind::Character),
+        &fetched_records(&batch, Kind::Character),
+        &parents,
+    );
+    let groups = plan_changes(
+        &existing_keys(&snapshot, Kind::Group),
+        &fetched_records(&batch, Kind::Group),
+        &parents,
+    );
+    if save_changes(importer, snapshot, &batch, &works, &characters, &groups).await {
+        ImportOutcome::Committed
+    } else {
+        ImportOutcome::SaveFailed
+    }
 }
 
 } // verus!
+
+impl Importer {
+    /// `pause` is the rest after each request to a source.
+    pub fn new(db: Db, sources: Sources, pause: std::time::Duration) -> anyhow::Result<Self> {
+        Ok(Self {
+            db,
+            client: PoliteClient::new(pause)?,
+            sources,
+        })
+    }
+}
