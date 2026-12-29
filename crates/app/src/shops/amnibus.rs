@@ -1,5 +1,7 @@
 //! AMNIBUS's pages (research/m2-sites.md). Anything that can't be read fails the whole page.
 
+use std::collections::HashSet;
+
 use anyhow::{Context, bail, ensure};
 use html5gum::{DefaultEmitter, StartTag, Token, Tokenizer};
 use rainbowshoes_domain::crawl::SiteSign;
@@ -66,6 +68,7 @@ fn arrival(entry: &Value) -> anyhow::Result<Item> {
     let name = text(entry["name"].as_str().context("there is no name")?)?;
     let code = entry["salesStatus"]
         .as_str()
+        .filter(|code| !code.trim().is_empty())
         .context("there is no status")?;
     let discontinued = entry["isDiscontinued"]
         .as_bool()
@@ -131,6 +134,8 @@ pub fn work_page(html: &str, title: &str, page: u32) -> anyhow::Result<Listing> 
     let mut total = None;
     let mut card: Option<Card> = None;
     let mut in_status = false;
+    // How many `div`s of the block of cards are open. A card elsewhere is not of this listing.
+    let mut in_cards = 0_usize;
     let mut field: Option<(Field, &str, String)> = None;
     for token in tokens(html) {
         match token {
@@ -139,7 +144,10 @@ pub fn work_page(html: &str, title: &str, page: u32) -> anyhow::Result<Listing> 
                     field = Some((Field::Total, "span", String::new()));
                     continue;
                 }
-                if tag.name.as_slice() == b"a" && has_class(&tag, "itemCard") {
+                if tag.name.as_slice() == b"div" && (in_cards > 0 || has_class(&tag, "itemCards")) {
+                    in_cards += 1;
+                }
+                if tag.name.as_slice() == b"a" && has_class(&tag, "itemCard") && in_cards > 0 {
                     ensure!(card.is_none(), "a card starts inside a card");
                     let href = attribute(&tag, "href").context("a card has no address")?;
                     let (_, id) = href
@@ -171,6 +179,7 @@ pub fn work_page(html: &str, title: &str, page: u32) -> anyhow::Result<Listing> 
                 // A status is read only from inside its own block.
                 if tag.name.as_slice() == b"div" {
                     in_status = false;
+                    in_cards = in_cards.saturating_sub(1);
                 }
                 if let Some((kind, _, collected)) =
                     field.take_if(|(_, end, _)| tag.name.as_slice() == end.as_bytes())
@@ -207,6 +216,8 @@ pub fn work_page(html: &str, title: &str, page: u32) -> anyhow::Result<Listing> 
         "the page shows {} of the {expected} products it should",
         items.len()
     );
+    let ids: HashSet<&str> = items.iter().map(|item: &Item| item.id.as_str()).collect();
+    ensure!(ids.len() == items.len(), "a product is shown twice");
     Ok(Listing {
         items,
         total: Some(total),
@@ -227,7 +238,9 @@ fn listed_card(card: Card, labels: &[String]) -> anyhow::Result<Item> {
         id: card.id.context("there is no ID")?,
         name: text(&card.name.context("there is no name")?)?,
         sign: SiteSign::Label {
-            label: text(&card.status.context("there is no status")?)?,
+            label: Some(text(&card.status.context("there is no status")?)?)
+                .filter(|label| !label.is_empty())
+                .context("the status is empty")?,
         },
         labels: labels.to_vec(),
         price: Some(price),
@@ -262,9 +275,11 @@ pub fn work_labels(title: &str) -> Vec<String> {
 
 /// The number after the yen sign of a price such as "¥ 18,975（税込）".
 fn yen(price: &str) -> anyhow::Result<i32> {
-    let (_, after) = price
-        .split_once(['¥', '￥'])
-        .with_context(|| format!("not a price: {price:?}"))?;
+    let mut parts = price.split(['¥', '￥']);
+    // One element holds one price.
+    let (Some(_), Some(after), None) = (parts.next(), parts.next(), parts.next()) else {
+        bail!("not a price: {price:?}");
+    };
     let digits: String = after
         .trim_start()
         .chars()

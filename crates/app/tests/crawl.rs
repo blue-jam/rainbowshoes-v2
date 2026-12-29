@@ -689,6 +689,11 @@ async fn a_work_listing_that_is_not_read_whole_saves_nothing(pool: PgPool) {
         ),
         work_listing(1, &[card(1, "缶バッジ", &[], "在庫あり")]),
         work_listing(1, &[card(1, "缶バッジ", &["10個入"], "在庫あり")]),
+        work_listing(1, &[card(1, "缶バッジ", &["¥ 990 / ¥ 90"], "在庫あり")]),
+        work_listing(1, &[card(1, "缶バッジ", &["¥ 990"], " ")]),
+        work_listing(2, &[good.clone(), good.clone()]),
+        // A card outside the block of cards is not of this listing.
+        work_listing(2, std::slice::from_ref(&good)) + &card(9, "おすすめ", &["¥ 1"], "在庫あり"),
         work_listing(2, std::slice::from_ref(&good)),
         work_listing(0, std::slice::from_ref(&good)),
         work_listing(
@@ -783,4 +788,77 @@ async fn the_works_leave_the_new_arrivals_their_requests(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(next().await, Some(Target::NewArrivals));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_challenge_is_recognised_in_any_answer(pool: PgPool) {
+    let (world, base) = serve().await;
+    for (path, status, body) in [
+        ("/robots.txt", StatusCode::NOT_FOUND, "<div class=captcha>"),
+        ("/robots.txt", StatusCode::OK, "\u{feff}<div class=captcha>"),
+        (
+            "/robots.txt",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{\"url\":\"https://captcha.invalid/\"}",
+        ),
+    ] {
+        put(&world, "/robots.txt", StatusCode::OK, "User-agent: *\n");
+        put(&world, path, status, body);
+        let asked = paths(&world).len();
+        let outcome = crawl(&mut crawler(&pool, &base)).await;
+        assert!(matches!(outcome, CrawlOutcome::FetchFailed));
+        assert!(stopped(&pool).await, "{path} {status}");
+        assert_eq!(paths(&world)[asked..], ["/robots.txt"]);
+        assert!(store::resume(&pool, "amnibus").await.unwrap());
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_refusal_that_could_not_be_recorded_is_not_forgotten(pool: PgPool) {
+    let (world, base) = serve().await;
+    put(&world, "/products/list", StatusCode::FORBIDDEN, "no");
+    let run = |query: &'static str| {
+        let pool = pool.clone();
+        async move { sqlx::raw_sql(query).execute(&pool).await.unwrap() }
+    };
+    run(
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'no'; END $$;
+         CREATE TRIGGER no_stop BEFORE UPDATE OF stopped_at ON crawl_sites
+         FOR EACH ROW WHEN (NEW.stopped_at IS NOT NULL) EXECUTE FUNCTION refuse();",
+    )
+    .await;
+    let mut crawler = crawler(&pool, &base);
+    let mut fail = async || {
+        let outcome = crawl(&mut crawler).await;
+        assert!(matches!(outcome, CrawlOutcome::FetchFailed));
+    };
+    fail().await;
+    fail().await;
+    assert!(!stopped(&pool).await);
+    run("DROP TRIGGER no_stop ON crawl_sites").await;
+    fail().await;
+    assert!(stopped(&pool).await);
+    assert_eq!(paths(&world), ["/robots.txt", "/products/list"]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_forbidden_work_does_not_keep_the_others_waiting(pool: PgPool) {
+    let (world, base) = serve().await;
+    let listed = [entry(1, "缶バッジ", "IN_STOCK", "星の漫画")];
+    put(&world, "/products/list", StatusCode::OK, &arrivals(&listed));
+    put(
+        &world,
+        "/robots.txt",
+        StatusCode::OK,
+        "User-agent: *\nDisallow: /products/title/\n",
+    );
+    let mut crawler = crawler(&pool, &base);
+    assert!(matches!(crawl(&mut crawler).await, CrawlOutcome::Committed));
+    let next = || async { store::next_target(&pool, "amnibus", 1_000).await.unwrap() };
+    let target = next().await.unwrap();
+    let outcome = run_crawl(&mut crawler, target).await.unwrap();
+    assert!(matches!(outcome, CrawlOutcome::FetchFailed));
+    assert_eq!(next().await, None);
+    assert_eq!(paths(&world), ["/robots.txt", "/products/list"]);
 }

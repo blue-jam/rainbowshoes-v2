@@ -354,6 +354,8 @@ pub async fn save(
         updated = changes.len() - new,
         unknown_status = unknown,
         without_price = unpriced,
+        // Without an ID, with a name that doesn't fit, or listed twice.
+        not_written = listing.items.len() - changes.len(),
         "Writing offers"
     );
     // An error drops the transaction, which rolls it back.

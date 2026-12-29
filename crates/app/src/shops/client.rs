@@ -30,10 +30,12 @@ const CHALLENGES: [&str; 4] = [
     "just a moment...",
 ];
 
-/// A page that arrived.
+/// A response that arrived. Bytes that aren't UTF-8 are replaced, so that a page that asks for
+/// a person is still recognised, and `is_utf8` says that nothing else may be read from it.
 struct Answer {
     status: StatusCode,
     body: String,
+    is_utf8: bool,
 }
 
 /// What the shop did with a request.
@@ -51,6 +53,8 @@ pub struct ShopClient {
     limit: i32,
     robots: Option<(Robots, Instant)>,
     deferred: bool,
+    /// A refusal that the database doesn't hold yet. Nothing is asked before it does.
+    unrecorded: Option<String>,
 }
 
 impl ShopClient {
@@ -69,6 +73,8 @@ impl ShopClient {
             // A redirect would be a second request that no pace or robots.txt was asked about.
             .redirect(redirect::Policy::none())
             .timeout(TIMEOUT)
+            // A retry would be a request that no turn was taken for.
+            .retry(reqwest::retry::never())
             .build()
             .context("building the HTTP client")?;
         Ok(Self {
@@ -80,6 +86,7 @@ impl ShopClient {
             limit,
             robots: None,
             deferred: false,
+            unrecorded: None,
         })
     }
 
@@ -91,21 +98,44 @@ impl ShopClient {
 
     /// The page at `path`, if robots.txt allows it and the shop gives it.
     pub async fn page(&mut self, path: &str) -> anyhow::Result<String> {
+        let robots = self.robots().await;
+        // Until the page's own turn is taken, nothing has been asked of it.
         self.deferred = true;
-        let robots = self.robots().await?;
-        ensure!(robots.allows(path), "robots.txt forbids {path}");
-        self.deferred = false;
-        let answer = self.get(path, self.interval.max(robots.delay)).await?;
-        if answer.status != StatusCode::OK {
-            self.check_challenge(&answer.body).await?;
-            bail!("{path} answered {}", answer.status);
+        let robots = robots?;
+        if !robots.allows(path) {
+            // Its listing can't be visited: it counts as visited, so that the others get a turn.
+            self.deferred = false;
+            bail!("robots.txt forbids {path}");
         }
-        Ok(answer.body)
+        let answer = self.get(path, self.interval.max(robots.delay)).await;
+        match answer {
+            Ok(answer) if answer.status == StatusCode::OK && answer.is_utf8 => Ok(answer.body),
+            Ok(answer) => {
+                self.check_challenge(&answer.body).await?;
+                // A shop in trouble is left alone for a while.
+                if answer.status != StatusCode::OK {
+                    self.back_off().await?;
+                }
+                bail!("{path} answered {} without a page to read", answer.status)
+            }
+            Err(error) => {
+                if !self.deferred {
+                    self.back_off().await?;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    async fn back_off(&self) -> anyhow::Result<()> {
+        store::rest(&self.pool, self.site, self.interval * BACKOFF)
+            .await
+            .context("recording the pace failed")
     }
 
     /// Called when a page that arrived couldn't be read: a page that asks for a person is a
     /// refusal too.
-    pub async fn check_challenge(&self, body: &str) -> anyhow::Result<()> {
+    pub async fn check_challenge(&mut self, body: &str) -> anyhow::Result<()> {
         let body = body.to_ascii_lowercase();
         if CHALLENGES.iter().any(|word| body.contains(word)) {
             self.stop("the shop answered with a page that asks for a person")
@@ -125,9 +155,7 @@ impl ShopClient {
         let robots = match self.read_robots(answer).await {
             Ok(robots) => robots,
             Err(error) => {
-                store::rest(&self.pool, self.site, self.interval * BACKOFF)
-                    .await
-                    .context("recording the pace failed")?;
+                self.back_off().await?;
                 return Err(error);
             }
         };
@@ -140,31 +168,46 @@ impl ShopClient {
     }
 
     /// A page in place of robots.txt says nothing about what is allowed.
-    async fn read_robots(&self, answer: anyhow::Result<Answer>) -> anyhow::Result<Robots> {
+    async fn read_robots(&mut self, answer: anyhow::Result<Answer>) -> anyhow::Result<Robots> {
         let answer = answer?;
-        let is_page = answer.body.trim_start().starts_with('<');
-        match answer.status {
-            StatusCode::NOT_FOUND | StatusCode::GONE => Ok(Robots::default()),
-            StatusCode::OK if !is_page => Ok(Robots::parse(&answer.body)),
-            status => {
-                if is_page {
-                    self.check_challenge(&answer.body).await?;
-                }
-                bail!("robots.txt answered {status} without rules")
-            }
+        let is_page = answer
+            .body
+            .trim_start_matches('\u{feff}')
+            .trim_start()
+            .starts_with('<');
+        if answer.status == StatusCode::OK && answer.is_utf8 && !is_page {
+            return Ok(Robots::parse(&answer.body));
         }
+        self.check_challenge(&answer.body).await?;
+        let gone = matches!(answer.status, StatusCode::NOT_FOUND | StatusCode::GONE);
+        let asks_for_a_person = CHALLENGES
+            .iter()
+            .any(|word| answer.body.to_ascii_lowercase().contains(word));
+        ensure!(
+            gone && !asks_for_a_person,
+            "robots.txt answered {} without rules",
+            answer.status
+        );
+        Ok(Robots::default())
     }
 
     /// One request, after waiting for its turn. `rest` is how long the shop is left alone after
     /// the answer.
-    async fn get(&self, path: &str, rest: Duration) -> anyhow::Result<Answer> {
+    async fn get(&mut self, path: &str, rest: Duration) -> anyhow::Result<Answer> {
+        if let Some(reason) = self.unrecorded.clone() {
+            self.stop(&reason).await?;
+            bail!("the crawl of the shop is stopped");
+        }
         loop {
             // Until the answer is here the turn is held for as long as the request may take.
             let claim = store::claim(&self.pool, self.site, rest + TIMEOUT, self.limit)
                 .await
                 .context("asking for a turn failed")?;
             match claim {
-                Claim::Go => break,
+                Claim::Go => {
+                    self.deferred = false;
+                    break;
+                }
                 Claim::Wait(wait) => tokio::time::sleep(wait).await,
                 Claim::Stopped => bail!("the crawl of the shop is stopped"),
                 Claim::Spent => bail!("today's requests to the shop are used up"),
@@ -173,7 +216,7 @@ impl ShopClient {
         let answer = self.send(path).await;
         // A refusal is recorded before anything else can fail.
         if let Ok(Sent::Refused(reason)) = &answer {
-            self.stop(reason).await?;
+            self.stop(&reason.clone()).await?;
         }
         store::rest(&self.pool, self.site, rest)
             .await
@@ -216,15 +259,18 @@ impl ShopClient {
         }
         Ok(Sent::Answered(Answer {
             status,
-            body: String::from_utf8(body).with_context(|| format!("{url} is not UTF-8"))?,
+            is_utf8: std::str::from_utf8(&body).is_ok(),
+            body: String::from_utf8_lossy(&body).into_owned(),
         }))
     }
 
-    async fn stop(&self, reason: &str) -> anyhow::Result<()> {
+    async fn stop(&mut self, reason: &str) -> anyhow::Result<()> {
         tracing::error!(site = self.site, reason, "Stopping the crawl of the shop");
+        self.unrecorded = Some(reason.to_owned());
         store::stop(&self.pool, self.site, reason)
             .await
             .context("recording the stop failed")?;
+        self.unrecorded = None;
         tracing::info!(site = self.site, "Recording the stop committed");
         Ok(())
     }
