@@ -859,8 +859,13 @@ fn template(inner: &str, links: &mut Vec<String>) -> String {
         "vanc" | "visible anchor" | "va" | "nowrap" | "nobr" | "読み" => value(0),
         "lang" => value(1),
         name if name.starts_with("lang-") => value(0),
-        "main" | "main2" | "main list" | "see" | "see2" | "see also" | "seealso" | "詳細" => {
+        "main" | "main2" | "main list" | "see" | "see also" | "seealso" | "詳細" => {
             links.extend(values.iter().map(|title| (*title).to_owned()));
+            String::new()
+        }
+        // `{{See2}}` takes a sentence with links in it.
+        "see2" => {
+            links.extend(values.iter().flat_map(|sentence| linked(sentence)));
             String::new()
         }
         // The first argument of `{{For2|description|page}}` describes the pages.
@@ -1016,9 +1021,9 @@ mod tests {
     fn links_outside_character_sections_are_only_mentions() {
         let text = "{{Infobox|一覧=[[甲の登場人物]]}}\n詳しくは[[乙の登場人物|一覧]]。\n\\
                     == あらすじ ==\n{{See2|[[丙の登場人物]]}}\n\\
-                    [[Category:架空の人物]]\n== 登場人物 ==\n{{For2|詳しい説明|丁の登場人物}}\n{{Main|戊 (架空の人物)}}\n";
+                    [[Category:架空の人物]]\n== 登場人物 ==\n{{For2|詳しい説明|丁の登場人物}}\n{{See2|ほかは「[[己の登場人物#主要|一覧]]」を}}\n{{Main|戊 (架空の人物)}}\n";
         let article = parse(text, Page::Work);
-        assert_eq!(article.character_pages, ["丁の登場人物"]);
+        assert_eq!(article.character_pages, ["丁の登場人物", "己の登場人物"]);
         assert_eq!(
             article.mentioned_pages,
             ["甲の登場人物", "乙の登場人物", "丙の登場人物"]

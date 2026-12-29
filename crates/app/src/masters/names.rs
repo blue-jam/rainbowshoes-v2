@@ -44,7 +44,7 @@ pub fn split_outside_brackets(text: &str, separators: &[char]) -> Vec<String> {
 }
 
 /// What stands between a voice-credit word and the actor's name.
-const CREDIT_MARKS: &[char] = &[':', '-', '‐', '‑', '–', '—', '―', '−', '='];
+const CREDIT_MARKS: &[char] = &[':', ';', '-', '‐', '‑', '–', '—', '―', '−', '='];
 
 /// The term without the voice credit that follows the name, as in "名前 声:誰か" or "名前 CV.誰か".
 /// The words stay when no mark follows them, and in names like "天の声".
@@ -69,18 +69,21 @@ fn starts_voice_credit(before: &str, rest: &str) -> bool {
         let mark = after.chars().next()?;
         Some((mark, after[mark.len_utf8()..].chars().next()))
     };
-    // "声優" only when it stands apart: "英語版声優:" labels a detail of the character above.
+    // Longer words only when they stand apart: "英語版声優:" labels a detail of the character
+    // above.
     if previous.is_none_or(|c| c.is_whitespace() || c == ')')
-        && followed_by("声優").is_some_and(|(mark, _)| CREDIT_MARKS.contains(&mark))
+        && ["声優", "音声", "日本語音声"]
+            .iter()
+            .any(|word| followed_by(word).is_some_and(|(mark, _)| CREDIT_MARKS.contains(&mark)))
     {
         return true;
     }
-    // "天の声" and "歌声" are words of their own.
+    // "天の声", "歌声" and "音声" are words of their own.
     if before
         .trim_end()
         .chars()
         .next_back()
-        .is_none_or(|c| !"の歌".contains(c))
+        .is_none_or(|c| !"の歌音".contains(c))
         && followed_by("声").is_some_and(|(mark, _)| CREDIT_MARKS.contains(&mark))
     {
         return true;
@@ -219,6 +222,9 @@ mod tests {
             ("青空 CV:誰か", "青空"),
             ("青空 C.V.:誰か", "青空"),
             ("青空 声優:誰か", "青空"),
+            ("青空:声;誰か", "青空"),
+            ("青空 日本語音声:誰か", "青空"),
+            ("日本語音声:誰か", ""),
             ("天の声:説明", "天の声:説明"),
             ("謎の声", "謎の声"),
             ("歌声:説明", "歌声:説明"),
