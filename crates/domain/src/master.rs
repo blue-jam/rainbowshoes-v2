@@ -4,12 +4,20 @@ use vstd::prelude::*;
 
 verus! {
 
-/// What makes two records the same one. A work is its Wikidata ID. A character or a group is
-/// its work's Wikidata ID and its normalized name.
+/// What makes two records the same one. A work: an empty scope and its Wikidata ID. A character or
+/// a group: its primary work's Wikidata ID and its normalized name.
 #[verifier::external_derive]
 #[derive(Clone)]
 pub struct MasterKey {
     pub scope: String,
+    pub id: String,
+}
+
+/// One fetched record: its identity, and the name people see.
+#[verifier::external_derive]
+#[derive(Clone)]
+pub struct Record {
+    pub key: MasterKey,
     pub name: String,
 }
 
@@ -34,7 +42,7 @@ impl Change {
 
 /// Two keys name the same record.
 pub open spec fn same_key(a: MasterKey, b: MasterKey) -> bool {
-    a.scope@ == b.scope@ && a.name@ == b.name@
+    a.scope@ == b.scope@ && a.id@ == b.id@
 }
 
 /// データベースの行は、キーが重ならない(一意制約が守る)。
@@ -43,82 +51,180 @@ pub open spec fn no_two_rows_share_a_key(rows: Seq<MasterKey>) -> bool {
         0 <= i < rows.len() && 0 <= j < rows.len() && same_key(rows[i], rows[j]) ==> i == j
 }
 
-/// IMPORT-4: 名前は 1 文字以上 200 文字以下。
-pub open spec fn has_a_registrable_name(key: MasterKey) -> bool {
-    1 <= key.name@.len() <= 200
+/// The texts of a list of strings.
+pub open spec fn texts(list: Seq<String>) -> Seq<Seq<char>> {
+    list.map_values(|s: String| s@)
 }
 
-/// IMPORT-4: 書き込むのは、取得した項目のうち、名前が登録できるものだけ。
-pub open spec fn only_fetched_items_with_registrable_names_are_written(
-    fetched: Seq<MasterKey>,
+/// The only scope a work can have: the empty one.
+pub open spec fn root_scopes() -> Seq<Seq<char>> {
+    seq![Seq::<char>::empty()]
+}
+
+/// IMPORT-4: 名前が 1〜200 文字で、ID が空でなく、所属先の作品がある項目だけを登録できる。
+pub open spec fn is_writable(record: Record, parents: Seq<Seq<char>>) -> bool {
+    &&& 1 <= record.name@.len() <= 200
+    &&& 1 <= record.key.id@.len()
+    &&& parents.contains(record.key.scope@)
+}
+
+/// Every change names a record that was fetched.
+pub open spec fn every_change_names_a_fetched_item(
+    fetched: Seq<Record>,
     changes: Seq<Change>,
 ) -> bool {
-    forall|c: int|
-        0 <= c < changes.len() ==> {
-            &&& 0 <= #[trigger] changes[c].item_index() < fetched.len()
-            &&& has_a_registrable_name(fetched[changes[c].item_index()])
-        }
+    forall|c: int| 0 <= c < changes.len() ==> 0 <= #[trigger] changes[c].item_index()
+        < fetched.len()
 }
 
-/// 名前が登録できる取得項目は、すべて書き込まれる。
-pub open spec fn every_registrable_item_is_written(
-    fetched: Seq<MasterKey>,
+/// IMPORT-4: 書き込むのは、取得した項目のうち、登録できるものだけ。
+pub open spec fn only_writable_items_are_written(
+    fetched: Seq<Record>,
+    parents: Seq<Seq<char>>,
+    changes: Seq<Change>,
+) -> bool {
+    &&& every_change_names_a_fetched_item(fetched, changes)
+    &&& forall|c: int|
+        0 <= c < changes.len() ==> is_writable(fetched[#[trigger] changes[c].item_index()], parents)
+}
+
+/// 登録できる項目のキーは、すべて書き込まれる。
+pub open spec fn every_writable_key_is_written(
+    fetched: Seq<Record>,
+    parents: Seq<Seq<char>>,
     changes: Seq<Change>,
 ) -> bool {
     forall|i: int|
-        0 <= i < fetched.len() && has_a_registrable_name(#[trigger] fetched[i]) ==> exists|c: int|
-            0 <= c < changes.len() && same_key(fetched[changes[c].item_index()], fetched[i])
+        0 <= i < fetched.len() && is_writable(#[trigger] fetched[i], parents) ==> exists|c: int|
+            0 <= c < changes.len() && same_key(
+                #[trigger] fetched[changes[c].item_index()].key,
+                fetched[i].key,
+            )
 }
 
 /// IMPORT-5: 同じキーへの書き込みは1回だけ。
 pub open spec fn each_key_is_written_at_most_once(
-    fetched: Seq<MasterKey>,
+    fetched: Seq<Record>,
     changes: Seq<Change>,
 ) -> bool {
     forall|c: int, d: int|
+        #![trigger changes[c], changes[d]]
         0 <= c < changes.len() && 0 <= d < changes.len() && same_key(
-            fetched[changes[c].item_index()],
-            fetched[changes[d].item_index()],
+            fetched[changes[c].item_index()].key,
+            fetched[changes[d].item_index()].key,
         ) ==> c == d
+}
+
+/// IMPORT-6: 同じキーの項目が複数あるときは、先に並ぶ(優先する出典の)ものを書き込む。
+pub open spec fn the_first_writable_item_of_a_key_is_written(
+    fetched: Seq<Record>,
+    parents: Seq<Seq<char>>,
+    changes: Seq<Change>,
+) -> bool {
+    forall|c: int, i: int|
+        #![trigger changes[c], fetched[i]]
+        0 <= c < changes.len() && 0 <= i < changes[c].item_index() && is_writable(
+            fetched[i],
+            parents,
+        ) ==> !same_key(fetched[i].key, fetched[changes[c].item_index()].key)
 }
 
 /// IMPORT-2: 同じキーの行がある項目は、その行を更新する。行がないときだけ追加する。
 pub open spec fn existing_rows_are_updated_and_only_new_keys_are_inserted(
     existing: Seq<MasterKey>,
-    fetched: Seq<MasterKey>,
+    fetched: Seq<Record>,
     changes: Seq<Change>,
 ) -> bool {
     forall|c: int|
         0 <= c < changes.len() ==> match #[trigger] changes[c] {
             Change::Insert { item } => forall|r: int|
-                0 <= r < existing.len() ==> !same_key(existing[r], fetched[item as int]),
+                0 <= r < existing.len() ==> !same_key(
+                    #[trigger] existing[r],
+                    fetched[item as int].key,
+                ),
             Change::Update { row, item } => row < existing.len() && same_key(
                 existing[row as int],
-                fetched[item as int],
+                fetched[item as int].key,
             ),
         }
 }
 
-/// The four rules above, together.
+/// The rules above, together.
 pub open spec fn changes_follow_the_import_rules(
     existing: Seq<MasterKey>,
-    fetched: Seq<MasterKey>,
+    fetched: Seq<Record>,
+    parents: Seq<Seq<char>>,
     changes: Seq<Change>,
 ) -> bool {
-    &&& only_fetched_items_with_registrable_names_are_written(fetched, changes)
-    &&& every_registrable_item_is_written(fetched, changes)
+    &&& only_writable_items_are_written(fetched, parents, changes)
+    &&& every_writable_key_is_written(fetched, parents, changes)
     &&& each_key_is_written_at_most_once(fetched, changes)
+    &&& the_first_writable_item_of_a_key_is_written(fetched, parents, changes)
     &&& existing_rows_are_updated_and_only_new_keys_are_inserted(existing, fetched, changes)
+}
+
+/// The IDs of the works that have a row once the work changes are saved.
+pub open spec fn works_after_saving(
+    existing: Seq<MasterKey>,
+    fetched: Seq<Record>,
+    changes: Seq<Change>,
+) -> Seq<Seq<char>> {
+    existing.map_values(|k: MasterKey| k.id@) + changes.map_values(
+        |c: Change| fetched[c.item_index()].key.id@,
+    )
+}
+
+/// The two lists hold the same texts, in any order.
+pub open spec fn holds_the_same_texts(a: Seq<Seq<char>>, b: Seq<Seq<char>>) -> bool {
+    forall|t: Seq<char>| a.contains(t) <==> b.contains(t)
+}
+
+/// 返すのは、保存後に行がある作品の ID の全部で、それ以外は含まない。
+pub open spec fn lists_exactly_the_works_after_saving(
+    existing: Seq<MasterKey>,
+    fetched: Seq<Record>,
+    changes: Seq<Change>,
+    ids: Seq<String>,
+) -> bool {
+    holds_the_same_texts(texts(ids), works_after_saving(existing, fetched, changes))
+}
+
+/// 作品の所属先は、空のスコープだけ。
+pub open spec fn is_the_root_scope_alone(scopes: Seq<String>) -> bool {
+    texts(scopes) == root_scopes()
+}
+
+// TRUSTED: planning stub, not implemented yet. pdd-prove removes this and proves the body.
+#[verifier::external_body]
+pub fn root_scope() -> (scopes: Vec<String>)
+    ensures
+        is_the_root_scope_alone(scopes@),
+{
+    unimplemented!()
+}
+
+// TRUSTED: planning stub, not implemented yet. pdd-prove removes this and proves the body.
+#[verifier::external_body]
+pub fn work_ids(existing: &Vec<MasterKey>, fetched: &Vec<Record>, changes: &Vec<Change>) -> (ids: Vec<
+    String,
+>)
+    requires
+        every_change_names_a_fetched_item(fetched@, changes@),
+    ensures
+        lists_exactly_the_works_after_saving(existing@, fetched@, changes@, ids@),
+{
+    unimplemented!()
 }
 
 /// Decides what to write for one kind of record.
 // TRUSTED: planning stub, not implemented yet. pdd-prove removes this and proves the body.
 #[verifier::external_body]
-pub fn plan_changes(existing: &Vec<MasterKey>, fetched: &Vec<MasterKey>) -> (changes: Vec<Change>)
+pub fn plan_changes(existing: &Vec<MasterKey>, fetched: &Vec<Record>, parents: &Vec<String>) -> (changes:
+    Vec<Change>)
     requires
         no_two_rows_share_a_key(existing@),
     ensures
-        changes_follow_the_import_rules(existing@, fetched@, changes@),
+        changes_follow_the_import_rules(existing@, fetched@, texts(parents@), changes@),
 {
     unimplemented!()
 }
@@ -134,30 +240,56 @@ mod spots {
 
     verus! {
 
+    fn key(scope: &str, id: &str) -> (k: MasterKey)
+        ensures
+            is_the_key(k, scope@, id@),
+    {
+        MasterKey { scope: scope.to_owned(), id: id.to_owned() }
+    }
+
+    fn record(scope: &str, id: &str, name: &str) -> (r: Record)
+        ensures
+            is_the_key(r.key, scope@, id@),
+            has_the_name(r, name@),
+    {
+        Record { key: key(scope, id), name: name.to_owned() }
+    }
+
+    spec fn is_the_key(k: MasterKey, scope: Seq<char>, id: Seq<char>) -> bool {
+        k.scope@ == scope && k.id@ == id
+    }
+
+    spec fn has_the_name(r: Record, name: Seq<char>) -> bool {
+        r.name@ == name
+    }
+
     /// pdd_spot: a fetched key updates its row and leaves the other row alone.
     #[test]
-    fn spot_updates_matching_row() {
+    fn spot_updates_the_matching_row() {
         let mut existing: Vec<MasterKey> = Vec::new();
-        existing.push(MasterKey { scope: "w".to_owned(), name: "b".to_owned() });
-        existing.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-
-        // The solver has to see the letters to tell the two rows apart.
+        existing.push(key("w", "b"));
+        existing.push(key("w", "a"));
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", "A"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
         proof {
-            reveal_strlit("a");
-            reveal_strlit("b");
             reveal_strlit("w");
-            assert(existing@[0].name@[0] == 'b');
-            assert(existing@[1].name@[0] == 'a');
+            reveal_strlit("b");
+            reveal_strlit("a");
+            reveal_strlit("A");
+            assert(existing@[0].id@[0] == 'b');
+            assert(existing@[1].id@[0] == 'a');
+            assert(texts(parents@)[0] == "w"@);
         }
-        let changes = plan_changes(&existing, &fetched);
+        let changes = plan_changes(&existing, &fetched, &parents);
         proof {
-            assert(has_a_registrable_name(fetched@[0]));
+            assert(texts(parents@).contains(fetched@[0].key.scope@));
+            assert(is_writable(fetched@[0], texts(parents@)));
             if changes@.len() >= 2 {
-                assert(same_key(fetched@[changes@[0].item_index()], fetched@[changes@[1].item_index()]));
+                assert(same_key(fetched@[changes@[0].item_index()].key, fetched@[changes@[1].item_index()].key));
             }
-            assert(same_key(existing@[1], fetched@[0]));
+            assert(same_key(existing@[1], fetched@[0].key));
         }
         runtime_assert(changes.len() == 1);
         match changes[0] {
@@ -166,118 +298,61 @@ mod spots {
         }
     }
 
-    /// pdd_spot: the same name in two works is two records.
+    /// pdd_refute: a fetched key is not left unwritten.
+    #[cfg(pdd_refute = "leaves_a_fetched_key_unwritten")]
     #[test]
-    fn spot_same_name_in_two_scopes() {
-        let existing: Vec<MasterKey> = Vec::new();
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-        fetched.push(MasterKey { scope: "x".to_owned(), name: "a".to_owned() });
-
-        let changes = plan_changes(&existing, &fetched);
+    fn refute_leaves_a_fetched_key_unwritten() {
+        let mut existing: Vec<MasterKey> = Vec::new();
+        existing.push(key("w", "b"));
+        existing.push(key("w", "a"));
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", "A"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
         proof {
-            reveal_strlit("a");
             reveal_strlit("w");
-            reveal_strlit("x");
-            assert(fetched@[0].scope@[0] == 'w');
-            assert(fetched@[1].scope@[0] == 'x');
-            assert(has_a_registrable_name(fetched@[0]));
-            assert(has_a_registrable_name(fetched@[1]));
-            // Three writes of two keys would write one key twice.
-            if changes@.len() >= 3 {
-                let a = changes@[0].item_index();
-                let b = changes@[1].item_index();
-                let c = changes@[2].item_index();
-                assert(a == b || a == c || b == c);
-                assert(same_key(fetched@[a], fetched@[b]) || same_key(fetched@[a], fetched@[c])
-                    || same_key(fetched@[b], fetched@[c]));
-            }
-            assert(changes@.len() == 2);
-            assert(!same_key(fetched@[changes@[0].item_index()], fetched@[0])
-                || !same_key(fetched@[changes@[1].item_index()], fetched@[0]));
+            reveal_strlit("b");
+            reveal_strlit("a");
+            reveal_strlit("A");
+            assert(existing@[0].id@[0] == 'b');
+            assert(existing@[1].id@[0] == 'a');
+            assert(texts(parents@)[0] == "w"@);
         }
-        runtime_assert(changes.len() == 2);
-        match (changes[0], changes[1]) {
-            (Change::Insert { item: first }, Change::Insert { item: second }) => {
-                runtime_assert((first == 0 && second == 1) || (first == 1 && second == 0));
-            },
-            _ => runtime_assert(false),
-        }
-    }
-
-    /// pdd_spot: two fetched records with one key give one insert.
-    #[test]
-    fn spot_duplicate_inserts_once() {
-        let existing: Vec<MasterKey> = Vec::new();
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-
-        let changes = plan_changes(&existing, &fetched);
+        let changes = plan_changes(&existing, &fetched, &parents);
         proof {
-            reveal_strlit("a");
-            reveal_strlit("w");
-            assert(has_a_registrable_name(fetched@[0]));
+            assert(texts(parents@).contains(fetched@[0].key.scope@));
+            assert(is_writable(fetched@[0], texts(parents@)));
             if changes@.len() >= 2 {
-                assert(same_key(fetched@[changes@[0].item_index()], fetched@[changes@[1].item_index()]));
+                assert(same_key(fetched@[changes@[0].item_index()].key, fetched@[changes@[1].item_index()].key));
             }
-        }
-        runtime_assert(changes.len() == 1);
-        match changes[0] {
-            Change::Insert { item } => runtime_assert(item == 0 || item == 1),
-            _ => runtime_assert(false),
-        }
-    }
-
-    /// pdd_spot: an empty name is skipped.
-    #[test]
-    fn spot_skips_empty_name() {
-        let existing: Vec<MasterKey> = Vec::new();
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "".to_owned() });
-
-        let changes = plan_changes(&existing, &fetched);
-        proof {
-            reveal_strlit("");
-            assert(fetched@[0].name@.len() == 0);
-            if changes@.len() >= 1 {
-                assert(has_a_registrable_name(fetched@[changes@[0].item_index()]));
-            }
+            assert(same_key(existing@[1], fetched@[0].key));
         }
         runtime_assert(changes.len() == 0);
-    }
-
-    /// pdd_refute: the same name in another work is not dropped.
-    #[cfg(pdd_refute = "name_alone_is_the_key")]
-    #[test]
-    fn refute_name_alone_is_the_key() {
-        let existing: Vec<MasterKey> = Vec::new();
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-        fetched.push(MasterKey { scope: "x".to_owned(), name: "a".to_owned() });
-
-        let changes = plan_changes(&existing, &fetched);
-        runtime_assert(changes.len() == 1);
     }
 
     /// pdd_spot: a key that row 0 already has updates that row.
     #[test]
     fn spot_updates_row_zero() {
         let mut existing: Vec<MasterKey> = Vec::new();
-        existing.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
+        existing.push(key("w", "a"));
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", "A"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
         proof {
-            reveal_strlit("a");
             reveal_strlit("w");
+            reveal_strlit("a");
+            reveal_strlit("A");
+            assert(texts(parents@)[0] == "w"@);
         }
-        let changes = plan_changes(&existing, &fetched);
+        let changes = plan_changes(&existing, &fetched, &parents);
         proof {
-            assert(has_a_registrable_name(fetched@[0]));
+            assert(texts(parents@).contains(fetched@[0].key.scope@));
+            assert(is_writable(fetched@[0], texts(parents@)));
             if changes@.len() >= 2 {
-                assert(same_key(fetched@[changes@[0].item_index()], fetched@[changes@[1].item_index()]));
+                assert(same_key(fetched@[changes@[0].item_index()].key, fetched@[changes@[1].item_index()].key));
             }
-            assert(same_key(existing@[0], fetched@[0]));
+            assert(same_key(existing@[0], fetched@[0].key));
         }
         runtime_assert(changes.len() == 1);
         match changes[0] {
@@ -286,51 +361,58 @@ mod spots {
         }
     }
 
-    /// pdd_refute: an existing row is not inserted a second time.
-    #[cfg(pdd_refute = "inserts_an_existing_row")]
+    /// pdd_refute: an existing row is not left as it was.
+    #[cfg(pdd_refute = "inserts_nothing_new_over_a_row")]
     #[test]
-    fn refute_inserts_an_existing_row() {
+    fn refute_inserts_nothing_new_over_a_row() {
         let mut existing: Vec<MasterKey> = Vec::new();
-        existing.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
+        existing.push(key("w", "a"));
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", "A"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
         proof {
-            reveal_strlit("a");
             reveal_strlit("w");
+            reveal_strlit("a");
+            reveal_strlit("A");
+            assert(texts(parents@)[0] == "w"@);
         }
-        let changes = plan_changes(&existing, &fetched);
+        let changes = plan_changes(&existing, &fetched, &parents);
         proof {
-            assert(has_a_registrable_name(fetched@[0]));
+            assert(texts(parents@).contains(fetched@[0].key.scope@));
+            assert(is_writable(fetched@[0], texts(parents@)));
             if changes@.len() >= 2 {
-                assert(same_key(fetched@[changes@[0].item_index()], fetched@[changes@[1].item_index()]));
+                assert(same_key(fetched@[changes@[0].item_index()].key, fetched@[changes@[1].item_index()].key));
             }
-            assert(same_key(existing@[0], fetched@[0]));
+            assert(same_key(existing@[0], fetched@[0].key));
         }
-        match changes[0] {
-            Change::Insert { .. } => runtime_assert(true),
-            _ => runtime_assert(false),
-        }
+        runtime_assert(changes.len() == 0);
     }
 
-    /// pdd_spot: the same name in another work is inserted.
+    /// pdd_spot: the same ID under another work is a new record.
     #[test]
-    fn spot_inserts_when_only_the_name_matches() {
+    fn spot_inserts_when_only_the_id_matches() {
         let mut existing: Vec<MasterKey> = Vec::new();
-        existing.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "x".to_owned(), name: "a".to_owned() });
+        existing.push(key("v", "a"));
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", "A"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
         proof {
-            reveal_strlit("a");
             reveal_strlit("w");
-            reveal_strlit("x");
-            assert(fetched@[0].scope@[0] == 'x');
-            assert(existing@[0].scope@[0] == 'w');
+            reveal_strlit("v");
+            reveal_strlit("a");
+            reveal_strlit("A");
+            assert(existing@[0].scope@[0] == 'v');
+            assert(fetched@[0].key.scope@[0] == 'w');
+            assert(texts(parents@)[0] == "w"@);
         }
-        let changes = plan_changes(&existing, &fetched);
+        let changes = plan_changes(&existing, &fetched, &parents);
         proof {
-            assert(has_a_registrable_name(fetched@[0]));
+            assert(texts(parents@).contains(fetched@[0].key.scope@));
+            assert(is_writable(fetched@[0], texts(parents@)));
             if changes@.len() >= 2 {
-                assert(same_key(fetched@[changes@[0].item_index()], fetched@[changes@[1].item_index()]));
+                assert(same_key(fetched@[changes@[0].item_index()].key, fetched@[changes@[1].item_index()].key));
             }
         }
         runtime_assert(changes.len() == 1);
@@ -345,41 +427,275 @@ mod spots {
     #[test]
     fn refute_drops_a_new_key() {
         let mut existing: Vec<MasterKey> = Vec::new();
-        existing.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "x".to_owned(), name: "a".to_owned() });
+        existing.push(key("v", "a"));
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", "A"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
         proof {
-            reveal_strlit("a");
             reveal_strlit("w");
-            reveal_strlit("x");
-            assert(fetched@[0].scope@[0] == 'x');
-            assert(existing@[0].scope@[0] == 'w');
+            reveal_strlit("v");
+            reveal_strlit("a");
+            reveal_strlit("A");
+            assert(existing@[0].scope@[0] == 'v');
+            assert(fetched@[0].key.scope@[0] == 'w');
+            assert(texts(parents@)[0] == "w"@);
         }
-        let changes = plan_changes(&existing, &fetched);
+        let changes = plan_changes(&existing, &fetched, &parents);
         proof {
-            assert(has_a_registrable_name(fetched@[0]));
+            assert(texts(parents@).contains(fetched@[0].key.scope@));
+            assert(is_writable(fetched@[0], texts(parents@)));
             if changes@.len() >= 2 {
-                assert(same_key(fetched@[changes@[0].item_index()], fetched@[changes@[1].item_index()]));
+                assert(same_key(fetched@[changes@[0].item_index()].key, fetched@[changes@[1].item_index()].key));
             }
         }
         runtime_assert(changes.len() == 0);
+    }
+
+    /// pdd_spot: of two records with one key, the earlier one is written, once.
+    #[test]
+    fn spot_first_record_of_a_key_wins() {
+        let existing: Vec<MasterKey> = Vec::new();
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", "A"));
+        fetched.push(record("w", "a", "B"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
+        proof {
+            reveal_strlit("w");
+            reveal_strlit("a");
+            reveal_strlit("A");
+            reveal_strlit("B");
+            assert(texts(parents@)[0] == "w"@);
+        }
+        let changes = plan_changes(&existing, &fetched, &parents);
+        proof {
+            assert(texts(parents@).contains(fetched@[0].key.scope@));
+            assert(is_writable(fetched@[0], texts(parents@)));
+            assert(texts(parents@).contains(fetched@[1].key.scope@));
+            assert(is_writable(fetched@[1], texts(parents@)));
+            if changes@.len() >= 2 {
+                assert(same_key(fetched@[changes@[0].item_index()].key, fetched@[changes@[1].item_index()].key));
+            }
+            if changes@.len() >= 1 {
+                assert(changes@[0].item_index() == 0 || !same_key(fetched@[0].key, fetched@[changes@[0].item_index()].key));
+            }
+        }
+        runtime_assert(changes.len() == 1);
+        match changes[0] {
+            Change::Insert { item } => runtime_assert(item == 0),
+            _ => runtime_assert(false),
+        }
+    }
+
+    /// pdd_refute: the later record is not the one written.
+    #[cfg(pdd_refute = "writes_the_later_record")]
+    #[test]
+    fn refute_writes_the_later_record() {
+        let existing: Vec<MasterKey> = Vec::new();
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", "A"));
+        fetched.push(record("w", "a", "B"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
+        proof {
+            reveal_strlit("w");
+            reveal_strlit("a");
+            reveal_strlit("A");
+            reveal_strlit("B");
+            assert(texts(parents@)[0] == "w"@);
+        }
+        let changes = plan_changes(&existing, &fetched, &parents);
+        proof {
+            assert(texts(parents@).contains(fetched@[0].key.scope@));
+            assert(is_writable(fetched@[0], texts(parents@)));
+            assert(texts(parents@).contains(fetched@[1].key.scope@));
+            assert(is_writable(fetched@[1], texts(parents@)));
+            if changes@.len() >= 2 {
+                assert(same_key(fetched@[changes@[0].item_index()].key, fetched@[changes@[1].item_index()].key));
+            }
+            if changes@.len() >= 1 {
+                assert(changes@[0].item_index() == 0 || !same_key(fetched@[0].key, fetched@[changes@[0].item_index()].key));
+            }
+        }
+        runtime_assert(changes.len() == 1);
+        match changes[0] {
+            Change::Insert { item } => runtime_assert(item == 1),
+            _ => runtime_assert(false),
+        }
+    }
+
+    /// pdd_spot: an empty name is not written.
+    #[test]
+    fn spot_skips_an_empty_name() {
+        let existing: Vec<MasterKey> = Vec::new();
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", ""));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
+        proof {
+            reveal_strlit("w");
+            reveal_strlit("a");
+            reveal_strlit("");
+            assert(fetched@[0].name@.len() == 0);
+            assert(texts(parents@)[0] == "w"@);
+        }
+        let changes = plan_changes(&existing, &fetched, &parents);
+        proof {
+            if changes@.len() >= 1 {
+                assert(is_writable(fetched@[changes@[0].item_index()], texts(parents@)));
+            }
+        }
+        runtime_assert(changes.len() == 0);
+    }
+
+    /// pdd_refute: an empty name is never written.
+    #[cfg(pdd_refute = "writes_an_empty_name")]
+    #[test]
+    fn refute_writes_an_empty_name() {
+        let existing: Vec<MasterKey> = Vec::new();
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", ""));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
+        proof {
+            reveal_strlit("w");
+            reveal_strlit("a");
+            reveal_strlit("");
+            assert(fetched@[0].name@.len() == 0);
+            assert(texts(parents@)[0] == "w"@);
+        }
+        let changes = plan_changes(&existing, &fetched, &parents);
+        proof {
+            if changes@.len() >= 1 {
+                assert(is_writable(fetched@[changes@[0].item_index()], texts(parents@)));
+            }
+        }
+        runtime_assert(changes.len() == 1);
+    }
+
+    /// pdd_spot: a record without an ID is not written.
+    #[test]
+    fn spot_skips_an_empty_id() {
+        let existing: Vec<MasterKey> = Vec::new();
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "", "A"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
+        proof {
+            reveal_strlit("w");
+            reveal_strlit("");
+            reveal_strlit("A");
+            assert(fetched@[0].key.id@.len() == 0);
+            assert(texts(parents@)[0] == "w"@);
+        }
+        let changes = plan_changes(&existing, &fetched, &parents);
+        proof {
+            if changes@.len() >= 1 {
+                assert(is_writable(fetched@[changes@[0].item_index()], texts(parents@)));
+            }
+        }
+        runtime_assert(changes.len() == 0);
+    }
+
+    /// pdd_refute: an empty ID is never written.
+    #[cfg(pdd_refute = "writes_an_empty_id")]
+    #[test]
+    fn refute_writes_an_empty_id() {
+        let existing: Vec<MasterKey> = Vec::new();
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "", "A"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
+        proof {
+            reveal_strlit("w");
+            reveal_strlit("");
+            reveal_strlit("A");
+            assert(fetched@[0].key.id@.len() == 0);
+            assert(texts(parents@)[0] == "w"@);
+        }
+        let changes = plan_changes(&existing, &fetched, &parents);
+        proof {
+            if changes@.len() >= 1 {
+                assert(is_writable(fetched@[changes@[0].item_index()], texts(parents@)));
+            }
+        }
+        runtime_assert(changes.len() == 1);
+    }
+
+    /// pdd_spot: a record whose work has no row is not written.
+    #[test]
+    fn spot_skips_a_record_of_an_unknown_work() {
+        let existing: Vec<MasterKey> = Vec::new();
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("v", "a", "A"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
+        proof {
+            reveal_strlit("w");
+            reveal_strlit("v");
+            reveal_strlit("a");
+            reveal_strlit("A");
+            assert(fetched@[0].key.scope@[0] == 'v');
+            assert(texts(parents@) =~= seq!["w"@]);
+            assert(texts(parents@)[0] == "w"@);
+        }
+        let changes = plan_changes(&existing, &fetched, &parents);
+        proof {
+            if changes@.len() >= 1 {
+                assert(is_writable(fetched@[changes@[0].item_index()], texts(parents@)));
+            }
+        }
+        runtime_assert(changes.len() == 0);
+    }
+
+    /// pdd_refute: an orphan is never written.
+    #[cfg(pdd_refute = "writes_an_orphan")]
+    #[test]
+    fn refute_writes_an_orphan() {
+        let existing: Vec<MasterKey> = Vec::new();
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("v", "a", "A"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
+        proof {
+            reveal_strlit("w");
+            reveal_strlit("v");
+            reveal_strlit("a");
+            reveal_strlit("A");
+            assert(fetched@[0].key.scope@[0] == 'v');
+            assert(texts(parents@) =~= seq!["w"@]);
+            assert(texts(parents@)[0] == "w"@);
+        }
+        let changes = plan_changes(&existing, &fetched, &parents);
+        proof {
+            if changes@.len() >= 1 {
+                assert(is_writable(fetched@[changes@[0].item_index()], texts(parents@)));
+            }
+        }
+        runtime_assert(changes.len() == 1);
     }
 
     /// pdd_spot: a name of 200 characters is written.
     #[test]
     fn spot_writes_a_200_character_name() {
         let existing: Vec<MasterKey> = Vec::new();
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned() });
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
         proof {
-            reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
             reveal_strlit("w");
+            reveal_strlit("a");
+            reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+            assert(texts(parents@)[0] == "w"@);
         }
-        let changes = plan_changes(&existing, &fetched);
+        let changes = plan_changes(&existing, &fetched, &parents);
         proof {
-            assert(has_a_registrable_name(fetched@[0]));
+            assert(texts(parents@).contains(fetched@[0].key.scope@));
+            assert(is_writable(fetched@[0], texts(parents@)));
             if changes@.len() >= 2 {
-                assert(same_key(fetched@[changes@[0].item_index()], fetched@[changes@[1].item_index()]));
+                assert(same_key(fetched@[changes@[0].item_index()].key, fetched@[changes@[1].item_index()].key));
             }
         }
         runtime_assert(changes.len() == 1);
@@ -390,17 +706,22 @@ mod spots {
     #[test]
     fn refute_skips_a_200_character_name() {
         let existing: Vec<MasterKey> = Vec::new();
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned() });
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
         proof {
-            reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
             reveal_strlit("w");
+            reveal_strlit("a");
+            reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+            assert(texts(parents@)[0] == "w"@);
         }
-        let changes = plan_changes(&existing, &fetched);
+        let changes = plan_changes(&existing, &fetched, &parents);
         proof {
-            assert(has_a_registrable_name(fetched@[0]));
+            assert(texts(parents@).contains(fetched@[0].key.scope@));
+            assert(is_writable(fetched@[0], texts(parents@)));
             if changes@.len() >= 2 {
-                assert(same_key(fetched@[changes@[0].item_index()], fetched@[changes@[1].item_index()]));
+                assert(same_key(fetched@[changes@[0].item_index()].key, fetched@[changes@[1].item_index()].key));
             }
         }
         runtime_assert(changes.len() == 0);
@@ -410,108 +731,47 @@ mod spots {
     #[test]
     fn spot_skips_a_201_character_name() {
         let existing: Vec<MasterKey> = Vec::new();
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned() });
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
         proof {
-            reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
             reveal_strlit("w");
+            reveal_strlit("a");
+            reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+            assert(texts(parents@)[0] == "w"@);
         }
-        let changes = plan_changes(&existing, &fetched);
+        let changes = plan_changes(&existing, &fetched, &parents);
         proof {
             if changes@.len() >= 1 {
-                assert(has_a_registrable_name(fetched@[changes@[0].item_index()]));
+                assert(is_writable(fetched@[changes@[0].item_index()], texts(parents@)));
             }
         }
         runtime_assert(changes.len() == 0);
     }
 
-    /// pdd_refute: a name of 201 characters is not written.
+    /// pdd_refute: a name of 201 characters is never written.
     #[cfg(pdd_refute = "writes_a_201_character_name")]
     #[test]
     fn refute_writes_a_201_character_name() {
         let existing: Vec<MasterKey> = Vec::new();
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned() });
+        let mut fetched: Vec<Record> = Vec::new();
+        fetched.push(record("w", "a", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        let mut parents: Vec<String> = Vec::new();
+        parents.push("w".to_owned());
         proof {
+            reveal_strlit("w");
+            reveal_strlit("a");
             reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-            reveal_strlit("w");
+            assert(texts(parents@)[0] == "w"@);
         }
-        let changes = plan_changes(&existing, &fetched);
+        let changes = plan_changes(&existing, &fetched, &parents);
         proof {
             if changes@.len() >= 1 {
-                assert(has_a_registrable_name(fetched@[changes@[0].item_index()]));
+                assert(is_writable(fetched@[changes@[0].item_index()], texts(parents@)));
             }
         }
         runtime_assert(changes.len() == 1);
-    }
-
-    /// pdd_refute: two records with one key are not written twice.
-    #[cfg(pdd_refute = "writes_a_duplicate_twice")]
-    #[test]
-    fn refute_writes_a_duplicate_twice() {
-        let existing: Vec<MasterKey> = Vec::new();
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-
-        let changes = plan_changes(&existing, &fetched);
-        proof {
-            reveal_strlit("a");
-            reveal_strlit("w");
-            assert(has_a_registrable_name(fetched@[0]));
-            if changes@.len() >= 2 {
-                assert(same_key(fetched@[changes@[0].item_index()], fetched@[changes@[1].item_index()]));
-            }
-        }
-        runtime_assert(changes.len() == 2);
-    }
-
-    /// pdd_refute: an empty name is not written.
-    #[cfg(pdd_refute = "writes_an_empty_name")]
-    #[test]
-    fn refute_writes_an_empty_name() {
-        let existing: Vec<MasterKey> = Vec::new();
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "".to_owned() });
-
-        let changes = plan_changes(&existing, &fetched);
-        proof {
-            reveal_strlit("");
-            assert(fetched@[0].name@.len() == 0);
-            if changes@.len() >= 1 {
-                assert(has_a_registrable_name(fetched@[changes@[0].item_index()]));
-            }
-        }
-        runtime_assert(changes.len() == 1);
-    }
-
-    /// pdd_refute: a fetched key is not left unwritten.
-    #[cfg(pdd_refute = "leaves_a_fetched_key_unwritten")]
-    #[test]
-    fn refute_leaves_a_fetched_key_unwritten() {
-        let mut existing: Vec<MasterKey> = Vec::new();
-        existing.push(MasterKey { scope: "w".to_owned(), name: "b".to_owned() });
-        existing.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-        let mut fetched: Vec<MasterKey> = Vec::new();
-        fetched.push(MasterKey { scope: "w".to_owned(), name: "a".to_owned() });
-
-        // The solver has to see the letters to tell the two rows apart.
-        proof {
-            reveal_strlit("a");
-            reveal_strlit("b");
-            reveal_strlit("w");
-            assert(existing@[0].name@[0] == 'b');
-            assert(existing@[1].name@[0] == 'a');
-        }
-        let changes = plan_changes(&existing, &fetched);
-        proof {
-            assert(has_a_registrable_name(fetched@[0]));
-            if changes@.len() >= 2 {
-                assert(same_key(fetched@[changes@[0].item_index()], fetched@[changes@[1].item_index()]));
-            }
-            assert(same_key(existing@[1], fetched@[0]));
-        }
-        runtime_assert(changes.len() == 0);
     }
 
     } // verus!

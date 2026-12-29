@@ -22,34 +22,49 @@
 | 団体の見出し | 「その他の登場人物」などは除外語で落とす | 漏れは M7 の管理画面で消す |
 | 名前の変更 | 記事で名前が変わると、別の行が増える。古い行は残す | 削除しないことを優先する。統合は M7 |
 | 同じ作品の同姓同名 | 1件にまとまる | まれ |
+| 複数の作品に出るキャラクター | 「主な作品」を1つ決めて1件にし、ほかの作品は `character_works` でつなぐ。Wikipedia は記事の作品、Wikidata は日本語版の記事がある最初の作品(なければ ID が最小の作品)を主な作品にする | 現行も主な作品と関連作品を持つ |
+| 出典が重なるとき | 先に並ぶ出典(Wikipedia)の名前を使う。読みなどの空欄は、後の出典で埋める | 指示のとおり Wikipedia を基本にする |
 | im@sparql | M1 では使わない | 指示のとおり |
 | データのコミット | しない。`data/` は作らない | Wikipedia は CC BY-SA |
 
 ## 保証すること
 
-「キー」は、同じ項目かを決める値です。作品は Wikidata の ID、キャラクターと団体は「作品の ID + 正規化した名前」です。
+「キー」は、同じ項目かを決める値です。作品は Wikidata の ID です。キャラクターと団体は「主な作品の ID + 正規化した名前」です。表示する名前はキーと別に持つので、作品の題が変わっても同じ行を更新します。
+
+以下は、作品、キャラクター、団体の行についての保証です。`plan_changes` は [master.rs](../crates/domain/src/master.rs)、`import_masters` と `save_changes` は [import.rs](../crates/app/src/import.rs) にあります。
 
 | ID | 保証すること | spec 関数 | 守る関数 |
 | --- | --- | --- | --- |
-| IMPORT-2 | 同じキーの行があれば更新し、ないときだけ追加する(再取り込みで行が増えない) | `existing_rows_are_updated_and_only_new_keys_are_inserted` | `plan_changes`([master.rs](../crates/domain/src/master.rs)) |
-| IMPORT-4 | 書き込むのは、取得した項目のうち、名前が 1〜200 文字のものだけ | `only_fetched_items_with_registrable_names_are_written` | 同上 |
-| (取りこぼしなし) | 名前が登録できる項目は、すべて書き込む | `every_registrable_item_is_written` | 同上 |
-| IMPORT-5 | 同じキーへの書き込みは1回だけ(出典が違っても1件) | `each_key_is_written_at_most_once` | 同上 |
-| (前提) | 渡す行のキーは重ならない(`requires`) | `no_two_rows_share_a_key` | 呼び出し側 |
-| (保存の条件) | 上の4つを満たす変更だけを保存できる(`requires`) | `changes_follow_the_import_rules` | `save_changes` を呼ぶ `import_masters`([import.rs](../crates/app/src/import.rs)) |
-| IMPORT-3 | 削除しない | 型で表現(`Change` は追加と更新だけ) | SQL は結合テスト |
-| IMPORT-1 | 取得がすべて成功したときだけ書き込む | 型で表現(`Batch` は全部成功したときだけ作られる) | 取得の部分は結合テスト |
+| IMPORT-1 | 戻り値は実行した操作と一致する。保存を呼ぶのは、取得と読み込みが成功したときに1回だけ。「成功」はコミットできたときだけ返す | `the_outcome_reports_the_steps_that_ran` | `import_masters` |
+| IMPORT-2 | 同じキーの行があれば更新し、ないときだけ追加する | `existing_rows_are_updated_and_only_new_keys_are_inserted` | `plan_changes` |
+| IMPORT-4 | 書き込むのは、名前が 1〜200 文字で、ID が空でなく、所属先の作品がある項目だけ | `only_writable_items_are_written` | 同上 |
+| (取りこぼしなし) | 登録できる項目のキーは、すべて書き込む | `every_writable_key_is_written` | 同上 |
+| IMPORT-5 | 同じキーへの書き込みは1回だけ | `each_key_is_written_at_most_once` | 同上 |
+| IMPORT-6 | 同じキーの項目が複数あるときは、先に並ぶものを書き込む | `the_first_writable_item_of_a_key_is_written` | 同上 |
+| (所属先) | 保存後に行がある作品の ID を、過不足なく返す | `lists_exactly_the_works_after_saving` | `work_ids` |
+| (所属先) | 作品の所属先は、空のスコープだけ | `is_the_root_scope_alone` | `root_scope` |
+| (前提) | 渡す行のキーは重ならない(`requires`) | `no_two_rows_share_a_key` | `plan_changes` の呼び出し側 |
+| (保存の条件) | 3種類とも上の規則に従う変更だけを保存できる(`requires`)。読み込んだ行と取得した項目に対して確かめる | `every_kind_follows_the_import_rules` | `save_changes` の呼び出し側 |
+| IMPORT-3 | 削除しない | 3種類の行は型で表現(`Change` は追加と更新だけ) | SQL は結合テスト |
 
 ## 証明せずに信頼すること
 
-| 前提 | 確認方法 |
-| --- | --- |
-| `fetch_masters` は、1つでも失敗したら `Batch` を返さない | 代役のサーバーを使うテスト |
-| `fetched_keys` は `Batch` の内容どおりで、名前は正規化(NFKC、空白の整理)済み | 自作の fixture と単体テスト |
-| `load_keys` の返す行は、キーが重ならない | 一意制約と結合テスト |
-| `save_changes` は、渡された変更を1つのトランザクションで書き、削除しない。コミット後にだけ真を返す | 実物の PostgreSQL を使う結合テスト |
-| Wikidata の応答と Wikipedia の記事から、名前、読み、団体を正しく取り出すこと | 構造をまねた自作の fixture。実データの正しさは保証しない |
-| `import_masters` が保存を飛ばして成功を返さないこと | 結合テスト(戻り値は仕様に書いていない) |
+| 前提 | spec 関数(`ensures`) | 確認方法 |
+| --- | --- | --- |
+| `fetch_masters` は、すべての取得に成功したときだけ項目を返し、Wikipedia の項目を先に並べる | `the_fetch_was_recorded` | 代役のサーバーを使うテスト |
+| `begin_import` は、1つのトランザクションを開き、ほかの取り込みを排他する。読んだ行のキーは重ならない | `the_load_was_recorded`、`rows_of_every_kind_have_distinct_keys` | 一意制約と結合テスト |
+| `existing_keys` と `fetched_records` は、読んだ行と取得した項目をそのまま返す | `is_the_rows_of`、`is_the_records_of` | 結合テスト、fixture |
+| `save_changes` は、渡された変更をそのトランザクションで書き、コミット後にだけ真を返す | `the_save_was_recorded` | 実物の PostgreSQL を使う結合テスト |
+
+次は `save_changes` の中で行います。**証明の対象外**で、結合テストで確かめます。
+
+| 内容 |
+| --- |
+| 別名(`work_nicknames`、`character_aliases`)、`character_works`、`group_members` は追加だけする |
+| 何も削除しない |
+| 新しい値が空のときは、今の値(読みなど)を残す |
+
+取得した内容から名前、読み、団体を正しく取り出すことと、名前の正規化(NFKC、空白の整理)も、自作の fixture と単体テストで確かめます。実データの正しさは保証しません。
 
 ## M1 で作るテーブル
 
@@ -63,12 +78,22 @@
 | `character_groups` | 団体(ユニット、バンド、学校など)。作品に属する | 作品との関係を追加 |
 | `group_members` | 団体のメンバー | |
 
-- ID は UUIDv7。作品、キャラクター、団体は、キーに一意制約を付け、出典の URL を持ちます(画面の出典表示は M4)。
+- ID は UUIDv7。作品、キャラクター、団体は、キーに一意制約を付け、出典の URL を持ちます(画面の出典表示は M4)。`characters` と `character_groups` は、主な作品を `work_id` に持ちます。
 - 商品、販売ページ、利用者、推し、通知は、使うマイルストーンで作ります。
 
-## 追加の要望と計画書への反映
+## 計画書の直し(承認の後)
 
-承認の後で [計画書](../docs/PLAN.md) を直します。
+M1 の分:
+
+| 場所 | 直す内容 |
+| --- | --- |
+| 3章 リポジトリ構成 | `data/` を削る |
+| 4章 仕様の大枠 | IMPORT-1〜6 を加える |
+| 5章 データ | `character_aliases`、`character_works` を加える。団体は作品に属する |
+| 6章 全作品への対応 | 情報源を Wikidata と日本語版 Wikipedia にする。定期同期は週1回 |
+| 9章 M1 の完了条件 | 「Wikidata と Wikipedia のマスタを投入できる」にする |
+
+追加の要望(実装は後のマイルストーン。詳細な仕様はそのときに承認):
 
 | 要望 | 反映の案 | 時期 |
 | --- | --- | --- |

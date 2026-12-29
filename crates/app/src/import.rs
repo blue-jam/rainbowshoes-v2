@@ -2,15 +2,15 @@
 
 use vstd::prelude::*;
 
-use rainbowshoes_domain::master::{Change, MasterKey, plan_changes};
+use rainbowshoes_domain::master::{Change, MasterKey, Record, plan_changes, root_scope, work_ids};
 #[cfg(verus_only)]
-use rainbowshoes_domain::master::{changes_follow_the_import_rules, no_two_rows_share_a_key};
-
-use crate::db::Db;
+use rainbowshoes_domain::master::{
+    changes_follow_the_import_rules, no_two_rows_share_a_key, root_scopes, works_after_saving,
+};
 
 verus! {
 
-/// Which table a key belongs to.
+/// Which table a record belongs to.
 #[derive(Clone, Copy)]
 pub enum Kind {
     Work,
@@ -18,19 +18,16 @@ pub enum Kind {
     Group,
 }
 
-/// Everything one run fetched. It exists only when every request and every page succeeded.
-// TRUSTED: opaque to Verus; only the adapters below read it.
-#[verifier::external_body]
-pub struct Batch {
-    records: (),
-}
-
-impl Batch {
-    /// The keys of the fetched records of one kind.
-    pub uninterp spec fn keys(&self, kind: Kind) -> Seq<MasterKey>;
+/// One outside step of a run, and whether it succeeded.
+#[derive(Clone, Copy)]
+pub enum Step {
+    Fetched(bool),
+    Began(bool),
+    Saved(bool),
 }
 
 /// How one run ended.
+#[derive(Clone, Copy)]
 pub enum ImportOutcome {
     FetchFailed,
     LoadFailed,
@@ -38,54 +35,212 @@ pub enum ImportOutcome {
     Committed,
 }
 
-// TRUSTED: planning stub. Returns a batch only when the whole fetch succeeded; tested against
-// stand-in servers.
+/// The job's only door to the outside world: the sources and the database.
+// TRUSTED: opaque to Verus. Only the adapters below can touch what it holds.
 #[verifier::external_body]
-pub async fn fetch_masters() -> Option<Batch> {
-    unimplemented!()
+pub struct Importer {
+    _sources: (),
 }
 
-// TRUSTED: planning stub. Lists the keys of the records in the batch; tested with fixtures.
+/// Everything one run fetched.
+// TRUSTED: opaque to Verus; only the adapters below read it.
 #[verifier::external_body]
-pub fn fetched_keys(batch: &Batch, kind: Kind) -> (keys: Vec<MasterKey>)
+pub struct Batch {
+    _records: (),
+}
+
+/// An open database transaction and the rows it saw.
+// TRUSTED: opaque to Verus; only the adapters below read it.
+#[verifier::external_body]
+pub struct Snapshot {
+    _transaction: (),
+}
+
+impl Importer {
+    /// The outside steps run so far, in order.
+    pub uninterp spec fn steps(&self) -> Seq<Step>;
+}
+
+impl Batch {
+    /// The fetched records of one kind, the preferred source first.
+    pub uninterp spec fn records(&self, kind: Kind) -> Seq<Record>;
+}
+
+impl Snapshot {
+    /// The keys of the rows of one kind.
+    pub uninterp spec fn rows(&self, kind: Kind) -> Seq<MasterKey>;
+}
+
+/// 実行した外部の操作が、ちょうど `ran` の順に記録に足される。
+pub open spec fn exactly_these_steps_ran(
+    before: Seq<Step>,
+    after: Seq<Step>,
+    ran: Seq<Step>,
+) -> bool {
+    after =~= before + ran
+}
+
+/// The snapshot's rows of every kind have distinct keys.
+pub open spec fn rows_of_every_kind_have_distinct_keys(snapshot: Option<Snapshot>) -> bool {
+    snapshot matches Some(s) ==> forall|kind: Kind| no_two_rows_share_a_key(#[trigger] s.rows(kind))
+}
+
+/// The list is the snapshot's rows of that kind.
+pub open spec fn is_the_rows_of(
+    keys: Seq<MasterKey>,
+    snapshot: Snapshot,
+    kind: Kind,
+) -> bool {
+    keys == snapshot.rows(kind)
+}
+
+/// The list is the batch's records of that kind.
+pub open spec fn is_the_records_of(records: Seq<Record>, batch: Batch, kind: Kind) -> bool {
+    records == batch.records(kind)
+}
+
+/// 3種類すべての変更が、読み込んだ行と取得した項目に対する取り込みの規則に従う。
+/// キャラクターと団体の所属先は、保存後に行がある作品。
+pub open spec fn every_kind_follows_the_import_rules(
+    snapshot: Snapshot,
+    batch: Batch,
+    works: Seq<Change>,
+    characters: Seq<Change>,
+    groups: Seq<Change>,
+) -> bool {
+    let parents = works_after_saving(snapshot.rows(Kind::Work), batch.records(Kind::Work), works);
+    &&& changes_follow_the_import_rules(
+        snapshot.rows(Kind::Work),
+        batch.records(Kind::Work),
+        root_scopes(),
+        works,
+    )
+    &&& changes_follow_the_import_rules(
+        snapshot.rows(Kind::Character),
+        batch.records(Kind::Character),
+        parents,
+        characters,
+    )
+    &&& changes_follow_the_import_rules(
+        snapshot.rows(Kind::Group),
+        batch.records(Kind::Group),
+        parents,
+        groups,
+    )
+}
+
+/// IMPORT-1: 戻り値は実行した操作と一致する。保存を呼ぶのは、取得と読み込みが成功したときに1回だけ。
+/// 「成功」はコミットできたときだけ返す。
+pub open spec fn the_outcome_reports_the_steps_that_ran(
+    outcome: ImportOutcome,
+    before: Seq<Step>,
+    after: Seq<Step>,
+) -> bool {
+    exactly_these_steps_ran(
+        before,
+        after,
+        match outcome {
+            ImportOutcome::FetchFailed => seq![Step::Fetched(false)],
+            ImportOutcome::LoadFailed => seq![Step::Fetched(true), Step::Began(false)],
+            ImportOutcome::SaveFailed => seq![
+                Step::Fetched(true),
+                Step::Began(true),
+                Step::Saved(false),
+            ],
+            ImportOutcome::Committed => seq![
+                Step::Fetched(true),
+                Step::Began(true),
+                Step::Saved(true),
+            ],
+        },
+    )
+}
+
+/// The step was recorded, saying whether a result came back.
+pub open spec fn the_fetch_was_recorded(before: Seq<Step>, after: Seq<Step>, ok: bool) -> bool {
+    exactly_these_steps_ran(before, after, seq![Step::Fetched(ok)])
+}
+
+/// The step was recorded, saying whether a transaction was opened.
+pub open spec fn the_load_was_recorded(before: Seq<Step>, after: Seq<Step>, ok: bool) -> bool {
+    exactly_these_steps_ran(before, after, seq![Step::Began(ok)])
+}
+
+/// The step was recorded, saying whether the transaction was committed.
+pub open spec fn the_save_was_recorded(before: Seq<Step>, after: Seq<Step>, ok: bool) -> bool {
+    exactly_these_steps_ran(before, after, seq![Step::Saved(ok)])
+}
+
+// TRUSTED: planning stub. Returns a batch only when every request and page succeeded; tested
+// against stand-in servers.
+#[verifier::external_body]
+pub async fn fetch_masters(importer: &mut Importer) -> (batch: Option<Batch>)
     ensures
-        keys@ == batch.keys(kind),
+        the_fetch_was_recorded(old(importer).steps(), final(importer).steps(), batch is Some),
 {
     unimplemented!()
 }
 
-// TRUSTED: planning stub. Unique constraints keep the keys of the rows apart; tested on PostgreSQL.
+// TRUSTED: planning stub. Opens one transaction, locks out other imports and reads the keys;
+// unique constraints keep them apart. Tested on PostgreSQL.
 #[verifier::external_body]
-pub async fn load_keys(db: &Db, kind: Kind) -> (rows: Option<Vec<MasterKey>>)
+pub async fn begin_import(importer: &mut Importer) -> (snapshot: Option<Snapshot>)
     ensures
-        rows matches Some(rows) ==> no_two_rows_share_a_key(rows@),
+        the_load_was_recorded(old(importer).steps(), final(importer).steps(), snapshot is Some),
+        rows_of_every_kind_have_distinct_keys(snapshot),
 {
     unimplemented!()
 }
 
-// TRUSTED: planning stub. Writes all the changes in one transaction and deletes nothing; returns
-// true only after the commit. Tested on PostgreSQL.
+// TRUSTED: planning stub. Lists the snapshot's keys; tested on PostgreSQL.
+#[verifier::external_body]
+pub fn existing_keys(snapshot: &Snapshot, kind: Kind) -> (keys: Vec<MasterKey>)
+    ensures
+        is_the_rows_of(keys@, *snapshot, kind),
+{
+    unimplemented!()
+}
+
+// TRUSTED: planning stub. Lists the batch's records; tested with fixtures.
+#[verifier::external_body]
+pub fn fetched_records(batch: &Batch, kind: Kind) -> (records: Vec<Record>)
+    ensures
+        is_the_records_of(records@, *batch, kind),
+{
+    unimplemented!()
+}
+
+// TRUSTED: planning stub. Writes the changes, aliases, links and memberships in the snapshot's
+// transaction, deletes nothing, keeps a value when the new one is empty, and returns true only
+// after the commit. Tested on PostgreSQL.
 #[verifier::external_body]
 pub async fn save_changes(
-    db: &Db,
+    importer: &mut Importer,
+    snapshot: Snapshot,
     batch: &Batch,
-    works: (&Vec<MasterKey>, &Vec<Change>),
-    characters: (&Vec<MasterKey>, &Vec<Change>),
-    groups: (&Vec<MasterKey>, &Vec<Change>),
-) -> bool
+    works: &Vec<Change>,
+    characters: &Vec<Change>,
+    groups: &Vec<Change>,
+) -> (committed: bool)
     requires
-        changes_follow_the_import_rules(works.0@, batch.keys(Kind::Work), works.1@),
-        changes_follow_the_import_rules(characters.0@, batch.keys(Kind::Character), characters.1@),
-        changes_follow_the_import_rules(groups.0@, batch.keys(Kind::Group), groups.1@),
+        every_kind_follows_the_import_rules(snapshot, *batch, works@, characters@, groups@),
+    ensures
+        the_save_was_recorded(old(importer).steps(), final(importer).steps(), committed),
 {
     unimplemented!()
 }
 
-/// One import run. The only write is `save_changes`, which takes a whole `Batch` and demands
-/// changes that follow the import rules.
+/// One import run.
 // TRUSTED: planning stub, not implemented yet. pdd-prove removes this and proves the body.
 #[verifier::external_body]
-pub async fn import_masters(db: &Db) -> ImportOutcome {
+pub async fn import_masters(importer: &mut Importer) -> (outcome: ImportOutcome)
+    ensures
+        the_outcome_reports_the_steps_that_ran(
+            outcome,
+            old(importer).steps(),
+            final(importer).steps(),
+        ),
+{
     unimplemented!()
 }
 

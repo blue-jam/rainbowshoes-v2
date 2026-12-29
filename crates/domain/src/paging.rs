@@ -140,11 +140,7 @@ mod spots {
         let next = page_window(92_233_720_368_547_759, 100);
         runtime_assert(next.page == 92_233_720_368_547_759);
         // The solver needs the product spelled out.
-        assert(next.page * next.per_page == 9_223_372_036_854_775_900int) by (nonlinear_arith)
-            requires
-                next.page == 92_233_720_368_547_759,
-                next.per_page == 100,
-        ;
+        assert(92_233_720_368_547_759int * 100int == 9_223_372_036_854_775_900int) by (compute);
         runtime_assert(next.offset == i64::MAX);
     }
 
