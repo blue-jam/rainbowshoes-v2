@@ -184,6 +184,9 @@ pub async fn fetch(client: &PoliteClient, endpoint: &str) -> anyhow::Result<Wiki
             if let (Some(id), Some(reading)) = (row.item("c"), row.text("r"))
                 && let Some(character) = found.characters.get_mut(&id)
             {
+                if reading.trim().is_empty() {
+                    continue;
+                }
                 // The smallest of several readings, so that runs agree.
                 let smaller = character.reading.as_ref().is_none_or(|old| reading < *old);
                 if smaller {

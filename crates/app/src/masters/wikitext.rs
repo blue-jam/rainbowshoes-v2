@@ -67,7 +67,9 @@ pub fn parse(wikitext: &str, page: Page) -> Article {
         let mut links = Vec::new();
         let body = plain(body, &mut links);
         for link in links {
-            let link = link.split('#').next().unwrap_or_default().trim().to_owned();
+            let Some(link) = page_title(&link) else {
+                continue;
+            };
             if is_character_page(&link) && !article.character_pages.contains(&link) {
                 article.character_pages.push(link);
             }
@@ -120,7 +122,11 @@ fn sections(text: &str) -> Vec<(usize, &str, &str)> {
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim();
         let marks = trimmed.len() - trimmed.trim_start_matches('=').len();
-        if marks >= 2 && trimmed.len() > marks * 2 && trimmed.ends_with(&"=".repeat(marks)) {
+        // MediaWiki has headings down to level 6.
+        if (2..=6).contains(&marks)
+            && trimmed.len() > marks * 2
+            && trimmed.ends_with(&"=".repeat(marks))
+        {
             found.push((level, title, &text[start..offset]));
             level = marks;
             title = trimmed[marks..trimmed.len() - marks].trim();
@@ -180,6 +186,19 @@ fn skips_terms(open: &[Heading]) -> bool {
         ) || (name.contains("その他")
             && contains_any(name, &["バンド", "グループ", "ユニット", "組織", "団体"]))
     })
+}
+
+/// The title a `{{Main}}` argument points to, also when written as `[[title#section|label]]`.
+/// Text that can't be a title is dropped: a `|` in one would split a request's title list.
+fn page_title(argument: &str) -> Option<String> {
+    let inner = argument.trim().trim_start_matches("[[");
+    let title = inner
+        .split(['|', '#', ']'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    let possible = !title.is_empty() && !title.contains(['[', '{', '}', '<', '>', '\n']);
+    possible.then(|| title.to_owned())
 }
 
 fn is_character_page(title: &str) -> bool {
@@ -679,6 +698,16 @@ mod tests {
         assert_eq!(
             parse(text, Page::Work).character_pages,
             ["星空バンドの登場人物"]
+        );
+    }
+
+    #[test]
+    fn a_piped_link_in_a_template_gives_its_title() {
+        let text = "== 登場人物 ==\n{{Main|[[星の登場人物#主要|一覧]]}}\n\
+                    {{See also|[[月の登場人物]]}}\n";
+        assert_eq!(
+            parse(text, Page::Work).character_pages,
+            ["星の登場人物", "月の登場人物"]
         );
     }
 

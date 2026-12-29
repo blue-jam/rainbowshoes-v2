@@ -55,8 +55,13 @@ async fn run(db: Db) -> anyhow::Result<()> {
     let mut import: Option<JoinHandle<bool>> = None;
     loop {
         tokio::select! {
-            // Dropping the task rolls its transaction back.
-            () = &mut shutdown => return Ok(()),
+            () = &mut shutdown => {
+                // Aborting drops the import's transaction, which rolls it back.
+                if let Some(task) = import {
+                    task.abort();
+                }
+                return Ok(());
+            }
             _ = interval.tick() => {}
         }
         if !ping(&db).await {
@@ -72,10 +77,8 @@ async fn run(db: Db) -> anyhow::Result<()> {
             match db.masters_imported_this_week().await {
                 Ok(true) => schedule.checked(Instant::now()),
                 Ok(false) => import = Some(tokio::spawn(import_task(db.clone()))),
-                Err(error) => {
-                    tracing::warn!(%error, "Reading the last import failed");
-                    schedule.checked(Instant::now());
-                }
+                // Asked again at the next tick: at a first deploy the api may still be migrating.
+                Err(error) => tracing::warn!(%error, "Reading the last import failed"),
             }
         }
     }

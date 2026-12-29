@@ -259,6 +259,13 @@ pub fn assemble(data: Wikidata, folding: &Folding, casts: Vec<Cast>) -> Masters 
         }
     }
 
+    // A folded work's article is the original's article too.
+    let works_with_article: BTreeSet<&String> = data
+        .works
+        .iter()
+        .filter(|(_, work)| work.article.is_some())
+        .filter_map(|(id, _)| folding.row_of(id))
+        .collect();
     for (item, character) in &data.characters {
         let name = clean_text(&character.name);
         let id = name_key(&name);
@@ -278,7 +285,7 @@ pub fn assemble(data: Wikidata, folding: &Folding, casts: Vec<Cast>) -> Masters 
             candidates
                 .iter()
                 .copied()
-                .filter(|work| data.works.get(*work).is_some_and(|w| w.article.is_some())),
+                .filter(|work| works_with_article.contains(*work)),
         );
         let Some(primary) = same_as_wikipedia
             .or(with_article)

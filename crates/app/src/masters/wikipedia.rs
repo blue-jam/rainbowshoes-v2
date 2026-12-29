@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use anyhow::ensure;
+use anyhow::{bail, ensure};
 use serde_json::Value;
 
 use super::http::PoliteClient;
@@ -33,7 +33,7 @@ pub async fn fetch(
     let mut renames: HashMap<String, String> = HashMap::new();
     let mut contents: HashMap<String, String> = HashMap::new();
     let mut continuation: Vec<(String, String)> = Vec::new();
-    loop {
+    for _ in 0..=BATCH * 2 {
         let mut form: Vec<(&str, &str)> = base.to_vec();
         form.extend(continuation.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         let body = client.post_form(endpoint, &form).await?;
@@ -68,9 +68,18 @@ pub async fn fetch(
                     })
                     .collect();
             }
-            None => break,
+            None => return Ok(rename(titles, &renames, &contents)),
         }
     }
+    bail!("the wiki kept asking to continue")
+}
+
+/// The texts under the titles that were asked for.
+fn rename(
+    titles: &[String],
+    renames: &HashMap<String, String>,
+    contents: &HashMap<String, String>,
+) -> HashMap<String, String> {
     let mut found = HashMap::new();
     for title in titles {
         let mut target = title;
@@ -82,5 +91,5 @@ pub async fn fetch(
             found.insert(title.clone(), text.clone());
         }
     }
-    Ok(found)
+    found
 }

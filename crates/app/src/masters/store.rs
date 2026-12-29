@@ -7,7 +7,7 @@ use anyhow::{Context, ensure};
 use rainbowshoes_domain::master::{Change, MasterKey};
 use sqlx::{PgPool, Postgres, Transaction};
 
-use super::{Entry, Masters};
+use super::{Entry, MAX_NAME_CHARS, Masters};
 
 /// Any constant: it names the lock that keeps two imports apart.
 const IMPORT_LOCK: i64 = 0x5261_696e_626f_7773;
@@ -133,7 +133,9 @@ struct Plan {
 
 fn plan(entries: &[Entry], existing: &[MasterKey], changes: &[Change]) -> Plan {
     let mut same_key: HashMap<(&str, &str), Vec<&Entry>> = HashMap::new();
-    for entry in entries {
+    // An entry that can't be written adds nothing to another one either (IMPORT-4).
+    let writable = |entry: &&Entry| (1..=MAX_NAME_CHARS).contains(&entry.name.chars().count());
+    for entry in entries.iter().filter(writable) {
         same_key
             .entry((&entry.scope, &entry.id))
             .or_default()
@@ -156,7 +158,15 @@ fn plan(entries: &[Entry], existing: &[MasterKey], changes: &[Change]) -> Plan {
             merged.family_name = merged.family_name.take().or(other.family_name.clone());
             merged.given_name = merged.given_name.take().or(other.given_name.clone());
             merged.reading = merged.reading.take().or(other.reading.clone());
-            plan.aliases.extend(other, &other.aliases);
+            // Another source may list the written name as an alias.
+            let written = &entries[item].name;
+            let aliases: Vec<String> = other
+                .aliases
+                .iter()
+                .filter(|alias| *alias != written)
+                .cloned()
+                .collect();
+            plan.aliases.extend(other, &aliases);
             plan.works.extend(other, &other.works);
             plan.members.extend(other, &other.members);
         }
@@ -386,6 +396,24 @@ async fn save_groups(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unwritable_entry_adds_nothing_to_a_writable_one() {
+        let entry = |name: &str, alias: &str| Entry {
+            id: "Q1".to_owned(),
+            name: name.to_owned(),
+            aliases: vec![alias.to_owned()],
+            ..Entry::default()
+        };
+        let too_long = Entry {
+            reading: Some("ながい".to_owned()),
+            ..entry(&"a".repeat(201), "捨てる別名")
+        };
+        let entries = [too_long, entry("星", "ほし"), entry("星 ", "星")];
+        let plan = plan(&entries, &[], &[Change::Insert { item: 1 }]);
+        assert_eq!(plan.inserts.readings, [None]);
+        assert_eq!(plan.aliases.values, ["ほし"]);
+    }
 
     #[test]
     fn a_skipped_row_is_an_error() {
