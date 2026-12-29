@@ -44,4 +44,9 @@ pub assume_specification[ StatusCode::SERVICE_UNAVAILABLE ] -> (status: StatusCo
         is_503_service_unavailable(status),
 ;
 
+// TRUSTED: opaque stand-in for the listing to read; the choice only passes it on.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExTarget(crate::shops::Target);
+
 } // verus!

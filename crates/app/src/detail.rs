@@ -6,11 +6,13 @@
 use vstd::prelude::*;
 
 use crate::crawl::Crawler;
+use crate::shops::Target;
 // Only the planned body calls this.
 #[allow(unused_imports)]
 use rainbowshoes_domain::detail::can_save_text;
+use rainbowshoes_domain::detail::{NextRead, ShopDay, next_read};
 #[cfg(verus_only)]
-use rainbowshoes_domain::detail::the_text_can_be_saved;
+use rainbowshoes_domain::detail::{the_next_read_of, the_text_can_be_saved};
 
 verus! {
 
@@ -146,12 +148,15 @@ pub open spec fn is_the_pages_text(text: Seq<char>, page: DetailPage) -> bool {
     text == page.text()
 }
 
-// TRUSTED: planning stub. To be: asks for the page of this product only when robots.txt allows the
-// address, after the shop's interval and within the day's limit; asks for no image and follows no
-// redirect; a refusal or a page that asks for a person stops the crawl. It returns a page only
-// when the response arrived, the page names its product in `og:url` and holds the block of the
-// description. The text is that whole block but the company's logo, one line to each block
-// element. The `ensures` states none of this; tests against a stand-in shop check it.
+// TRUSTED: planning stub. To be: asks for the page of this product only when the ID is digits,
+// robots.txt allows the address, the shop's interval (30 seconds, or a longer Crawl-delay) has
+// passed and the day's limit allows; asks for no image, follows no redirect and does not retry.
+// A 404 or another failed answer makes the shop wait; a refusal, or an unreadable page that asks
+// for a person, stops the crawl. It returns a page only when the response arrived, the page names
+// its product's digits in `og:url` and holds the block of the description. The text is that whole
+// block but the company's logo, with the notes, one line to each block element. On `None` the
+// client's `deferred` says whether no request was sent. The `ensures` states none of this; tests
+// against a stand-in shop check it.
 #[verifier::external_body]
 pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Option<DetailPage>)
     ensures
@@ -185,7 +190,8 @@ pub fn page_text(page: &DetailPage) -> (text: String)
 }
 
 // TRUSTED: planning stub. To be: writes the page's text to the one `amnibus` offer of this product
-// and changes no other column (the caller records the try and its day before the fetch); returns
+// that has no text yet, and changes no other column (the caller records the try and its day
+// before the fetch); returns
 // true only when exactly that row was written and the commit was confirmed. After a lost answer to
 // COMMIT the text may be saved although it returns false. The `ensures` states none of this; tests
 // on PostgreSQL check it.
@@ -220,6 +226,104 @@ pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: 
             old(crawler).detail_steps(),
             final(crawler).detail_steps(),
             product_id@,
+        ),
+{
+    unimplemented!()
+}
+
+/// What waits to be read, as the shop's records say.
+pub struct Waiting {
+    pub day: ShopDay,
+    /// The product whose page is next, if any waits.
+    pub detail: Option<String>,
+    /// The listing of a work that is next, if any is due.
+    pub work: Option<Target>,
+}
+
+/// The page to read now.
+pub enum NextPage {
+    ReadFailed,
+    Nothing,
+    NewArrivals,
+    Detail(String),
+    Work(Target),
+}
+
+impl Crawler {
+    /// What each choice of a page read from the records, in order. `None` when the read failed.
+    pub uninterp spec fn choice_reads(&self) -> Seq<Option<Waiting>>;
+}
+
+/// The page chosen is the one the priority picks from what was read.
+pub open spec fn the_page_chosen_follows(
+    read: Option<Waiting>,
+    limit: u32,
+    next: NextPage,
+) -> bool {
+    match read {
+        None => next == NextPage::ReadFailed,
+        Some(waiting) => next == match the_next_read_of(
+            waiting.day,
+            limit,
+            waiting.detail is Some,
+            waiting.work is Some,
+        ) {
+            NextRead::NewArrivals => NextPage::NewArrivals,
+            NextRead::Detail => NextPage::Detail(waiting.detail->0),
+            NextRead::Work => NextPage::Work(waiting.work->0),
+            NextRead::Nothing => NextPage::Nothing,
+        },
+    }
+}
+
+/// The read was recorded with what it returned.
+pub open spec fn the_records_were_read(
+    before: Seq<Option<Waiting>>,
+    after: Seq<Option<Waiting>>,
+    read: Option<Waiting>,
+) -> bool {
+    after == before.push(read)
+}
+
+/// CRAWL-4: 記録を1回読み、読めた内容から優先順で次のページを選ぶ。読めなければ何も選ばない。
+pub open spec fn the_choice_follows_the_records(
+    before: Seq<Option<Waiting>>,
+    after: Seq<Option<Waiting>>,
+    limit: u32,
+    next: NextPage,
+) -> bool {
+    exists|read: Option<Waiting>|
+        {
+            &&& after == #[trigger] before.push(read)
+            &&& the_page_chosen_follows(read, limit, next)
+        }
+}
+
+// TRUSTED: planning stub. To be: reads whether the shop is stopped, today's requests and hour
+// (JST), whether the new arrivals are due (runs that read a product's page don't count), the
+// product to read (no saved text, not tried today; untried ones first, then the newest), and the
+// work's listing that is due (one under way first, then the one visited longest ago). `None` when
+// a query fails. The `ensures` states none of this; tests on PostgreSQL check it.
+#[verifier::external_body]
+pub async fn read_waiting(crawler: &mut Crawler) -> (read: Option<Waiting>)
+    ensures
+        // 待っているページは、停止、今日の回数、新着の時刻、未保存の商品、作品の巡回の記録から読む
+        the_records_were_read(old(crawler).choice_reads(), final(crawler).choice_reads(), read),
+{
+    unimplemented!()
+}
+
+/// The choice of the page to read now. The worker reads no page that this did not name.
+// TRUSTED: planning stub; proven after the plan is approved.
+#[verifier::external_body]
+pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextPage)
+    ensures
+        // 記録を1回読み、停止と上限を守り、新着、詳細、作品の順で選び、読めなければ何も選ばない
+        the_choice_follows_the_records(
+            old(crawler).choice_reads(),
+            final(crawler).choice_reads(),
+            limit,
+            next,
         ),
 {
     unimplemented!()
@@ -375,6 +479,23 @@ mod spots {
                     assert(ours[0] == DetailStep::Fetched(asked, Some((asked, other))));
                 }
             }
+            let wrote_empty_and_committed = seq![
+                DetailStep::Fetched(asked, Some((asked, empty))),
+                DetailStep::Saved(asked, empty, true),
+            ];
+            assert(!the_detail_steps_of_the_outcome(
+                DetailOutcome::Committed,
+                wrote_empty_and_committed,
+                asked,
+            )) by {
+                assert forall|other: Seq<char>|
+                    wrote_empty_and_committed == #[trigger] seq![
+                        DetailStep::Fetched(asked, Some((asked, other))),
+                        DetailStep::Saved(asked, other, true),
+                    ] implies !the_text_can_be_saved(asked, other) by {
+                    assert(wrote_empty_and_committed[1] == DetailStep::Saved(asked, other, true));
+                }
+            }
             let wrote_empty = seq![
                 DetailStep::Fetched(asked, Some((asked, empty))),
                 DetailStep::Saved(asked, empty, false),
@@ -392,6 +513,61 @@ mod spots {
                     assert(wrote_empty[1] == DetailStep::Saved(asked, other, false));
                 }
             }
+        }
+    }
+
+    spec fn reading(day: ShopDay, detail: Option<String>, work: Option<Target>) -> Option<Waiting> {
+        Some(Waiting { day, detail, work })
+    }
+
+    /// pdd_spot: the page chosen is the one that was read to be waiting.
+    #[test]
+    fn spot_the_chosen_page_is_the_waiting_one() {
+        proof {
+            let day = ShopDay { stopped: false, requests: 0, hour: 0, arrivals_due: false };
+            assert forall|id: String, work: Option<Target>| true implies {
+                let read = #[trigger] reading(day, Some(id), work);
+                &&& the_page_chosen_follows(read, 1000, NextPage::Detail(id))
+                &&& !the_page_chosen_follows(read, 1000, NextPage::Nothing)
+                &&& !the_page_chosen_follows(read, 1000, NextPage::NewArrivals)
+            } by {}
+            assert forall|target: Target| true implies {
+                let read = #[trigger] reading(day, None, Some(target));
+                &&& the_page_chosen_follows(read, 1000, NextPage::Work(target))
+                &&& !the_page_chosen_follows(read, 1000, NextPage::Nothing)
+            } by {}
+            let due = ShopDay { arrivals_due: true, ..day };
+            let read = Some(Waiting { day: due, detail: None, work: None });
+            assert(the_page_chosen_follows(read, 1000, NextPage::NewArrivals));
+            let idle = Some(Waiting { day, detail: None, work: None });
+            assert(the_page_chosen_follows(idle, 1000, NextPage::Nothing));
+            assert(the_page_chosen_follows(None, 1000, NextPage::ReadFailed));
+            assert(!the_page_chosen_follows(None, 1000, NextPage::NewArrivals));
+        }
+    }
+
+    /// pdd_spot: the choice reads the records once and reports what follows from them.
+    #[test]
+    fn spot_the_choice_follows_one_reading() {
+        proof {
+            let before = Seq::<Option<Waiting>>::empty();
+            let after = before.push(None);
+            assert(the_records_were_read(before, after, None));
+            assert(the_choice_follows_the_records(before, after, 1000, NextPage::ReadFailed));
+            assert(!the_choice_follows_the_records(before, before, 1000, NextPage::ReadFailed)) by {
+                assert forall|read: Option<Waiting>| before != #[trigger] before.push(read) by {
+                    assert(before.push(read).len() == 1);
+                }
+            }
+        }
+    }
+
+    /// pdd_refute: nothing is chosen when the records can't be read.
+    #[cfg(pdd_refute = "a_page_is_chosen_unread")]
+    #[test]
+    fn refute_a_page_is_chosen_unread() {
+        proof {
+            assert(the_page_chosen_follows(None, 1000, NextPage::NewArrivals));
         }
     }
 

@@ -12,7 +12,7 @@ pub open spec fn longest_text() -> nat {
     20_000
 }
 
-/// A character that shows nothing: Unicode's White_Space.
+/// Unicode's White_Space. Other characters that show nothing count as text.
 pub open spec fn is_blank(c: char) -> bool {
     ||| '\u{9}' <= c <= '\u{d}'
     ||| c == ' '
@@ -63,24 +63,59 @@ pub enum NextRead {
     Nothing,
 }
 
-/// CRAWL-4: 新着の一覧、詳細ページ、作品ごとの一覧の順に読む。今日の残りが新着の一覧の
-/// ための回数だけなら、新着の一覧のほかは読まない。
-pub open spec fn the_next_read_follows_the_priority(
-    arrivals_due: bool,
-    room_for_others: bool,
+/// The requests of the day kept back besides one for each hour left.
+pub open spec fn spare_requests() -> int {
+    2
+}
+
+/// What the shop's records say at the moment of choosing.
+#[derive(Clone, Copy)]
+pub struct ShopDay {
+    /// The shop refused, and no person has let the crawl run again.
+    pub stopped: bool,
+    /// The requests sent today (JST).
+    pub requests: u32,
+    /// The hour of the day (JST).
+    pub hour: u32,
+    /// The new arrivals have not been read for their interval.
+    pub arrivals_due: bool,
+}
+
+/// Today's requests left exceed those kept for the new arrivals: one an hour and the spare.
+pub open spec fn there_is_room_for_others(day: ShopDay, limit: u32) -> bool {
+    day.requests < limit - (24 - day.hour) - spare_requests()
+}
+
+/// The page the priority picks.
+pub open spec fn the_next_read_of(
+    day: ShopDay,
+    limit: u32,
     detail_waiting: bool,
     work_waiting: bool,
-    next: NextRead,
-) -> bool {
-    next == if arrivals_due {
+) -> NextRead {
+    if day.stopped || day.requests >= limit {
+        NextRead::Nothing
+    } else if day.arrivals_due {
         NextRead::NewArrivals
-    } else if room_for_others && detail_waiting {
+    } else if there_is_room_for_others(day, limit) && detail_waiting {
         NextRead::Detail
-    } else if room_for_others && work_waiting {
+    } else if there_is_room_for_others(day, limit) && work_waiting {
         NextRead::Work
     } else {
         NextRead::Nothing
     }
+}
+
+/// CRAWL-4: 停止中か1日の上限に達したら何も読まない。新着の一覧、詳細ページ、作品ごとの
+/// 一覧の順に読み、今日の残りが新着の一覧のための回数だけなら、ほかは読まない。
+pub open spec fn the_next_read_follows_the_priority(
+    day: ShopDay,
+    limit: u32,
+    detail_waiting: bool,
+    work_waiting: bool,
+    next: NextRead,
+) -> bool {
+    next == the_next_read_of(day, limit, detail_waiting, work_waiting)
 }
 
 // TRUSTED: planning stub; proven after the plan is approved.
@@ -93,27 +128,15 @@ pub fn can_save_text(id: &str, text: &str) -> (answer: bool)
     unimplemented!()
 }
 
-/// `arrivals_due`: the new arrivals have not been read for their interval.
-/// `room_for_others`: today's requests left exceed those kept for the new arrivals.
 /// `detail_waiting`: some product has no saved text and was not tried today.
 /// `work_waiting`: some work's listing is due.
 // TRUSTED: planning stub; proven after the plan is approved.
 #[verifier::external_body]
-pub fn next_read(
-    arrivals_due: bool,
-    room_for_others: bool,
-    detail_waiting: bool,
-    work_waiting: bool,
-) -> (next: NextRead)
+pub fn next_read(day: ShopDay, limit: u32, detail_waiting: bool, work_waiting: bool) -> (next:
+    NextRead)
     ensures
-        // 新着の一覧、詳細ページ、作品ごとの一覧の順に読み、残りが新着の分だけなら新着の一覧だけを読む
-        the_next_read_follows_the_priority(
-            arrivals_due,
-            room_for_others,
-            detail_waiting,
-            work_waiting,
-            next,
-        ),
+        // 停止中か上限なら読まず、新着、詳細、作品の順に読み、残りが新着の分だけなら新着だけを読む
+        the_next_read_follows_the_priority(day, limit, detail_waiting, work_waiting, next),
 {
     unimplemented!()
 }
@@ -161,6 +184,9 @@ mod spots {
             // the ends of each range of blank characters
             assert(is_blank('\t') && is_blank('\r'));
             assert(is_blank('\u{2000}') && is_blank('\u{200a}'));
+            assert(is_blank(' ') && is_blank('\u{85}') && is_blank('\u{a0}'));
+            assert(is_blank('\u{1680}') && is_blank('\u{2028}') && is_blank('\u{2029}'));
+            assert(is_blank('\u{202f}') && is_blank('\u{205f}') && is_blank('\u{3000}'));
             let spaced = seq!['\n', 'a', '\n'];
             assert(!is_blank(spaced[1]));
             assert(the_text_can_be_saved(id, spaced));
@@ -171,19 +197,47 @@ mod spots {
     #[test]
     fn spot_the_order_of_reading() {
         proof {
-            assert(the_next_read_follows_the_priority(true, true, true, true, NextRead::NewArrivals));
-            assert(the_next_read_follows_the_priority(false, true, true, true, NextRead::Detail));
-            assert(the_next_read_follows_the_priority(false, true, false, true, NextRead::Work));
-            assert(the_next_read_follows_the_priority(false, true, false, false, NextRead::Nothing));
+            let due = ShopDay { stopped: false, requests: 0, hour: 0, arrivals_due: true };
+            let day = ShopDay { arrivals_due: false, ..due };
+            assert(the_next_read_follows_the_priority(due, 1000, true, true, NextRead::NewArrivals));
+            assert(the_next_read_follows_the_priority(day, 1000, true, true, NextRead::Detail));
+            assert(the_next_read_follows_the_priority(day, 1000, false, true, NextRead::Work));
+            assert(the_next_read_follows_the_priority(day, 1000, false, false, NextRead::Nothing));
         }
     }
 
-    /// pdd_spot: what is left for the new arrivals is not used for anything else.
+    /// pdd_spot: what is left for the new arrivals is not used for anything else. At 0:00 they
+    /// keep 24 requests and 2 spare ones.
     #[test]
     fn spot_the_new_arrivals_keep_their_requests() {
         proof {
-            assert(the_next_read_follows_the_priority(false, false, true, true, NextRead::Nothing));
-            assert(the_next_read_follows_the_priority(true, false, true, true, NextRead::NewArrivals));
+            let day = ShopDay { stopped: false, requests: 973, hour: 0, arrivals_due: false };
+            assert(the_next_read_follows_the_priority(day, 1000, true, true, NextRead::Detail));
+            let full = ShopDay { requests: 974, ..day };
+            assert(the_next_read_follows_the_priority(full, 1000, true, true, NextRead::Nothing));
+            let due = ShopDay { arrivals_due: true, ..full };
+            assert(the_next_read_follows_the_priority(due, 1000, true, true, NextRead::NewArrivals));
+            let later = ShopDay { hour: 23, ..full };
+            assert(the_next_read_follows_the_priority(later, 1000, true, true, NextRead::Detail));
+        }
+    }
+
+    /// pdd_spot: a stopped shop, or one at its limit of the day, is not read at all.
+    #[test]
+    fn spot_a_stopped_or_used_up_shop_is_not_read() {
+        proof {
+            let stopped = ShopDay { stopped: true, requests: 0, hour: 0, arrivals_due: true };
+            assert(the_next_read_follows_the_priority(stopped, 1000, true, true, NextRead::Nothing));
+            let used_up = ShopDay { stopped: false, requests: 1000, ..stopped };
+            assert(the_next_read_follows_the_priority(used_up, 1000, true, true, NextRead::Nothing));
+            let one_left = ShopDay { requests: 999, ..used_up };
+            assert(the_next_read_follows_the_priority(
+                one_left,
+                1000,
+                true,
+                true,
+                NextRead::NewArrivals,
+            ));
         }
     }
 
@@ -192,7 +246,8 @@ mod spots {
     #[test]
     fn refute_work_before_detail() {
         proof {
-            assert(the_next_read_follows_the_priority(false, true, true, true, NextRead::Work));
+            let day = ShopDay { stopped: false, requests: 0, hour: 0, arrivals_due: false };
+            assert(the_next_read_follows_the_priority(day, 1000, true, true, NextRead::Work));
         }
     }
 
