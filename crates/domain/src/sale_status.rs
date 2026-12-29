@@ -67,23 +67,39 @@ pub open spec fn only_on_sale_reserving_soon_and_unknown_are_listed(
         || status is Unknown)
 }
 
-// TRUSTED: planning stub, not implemented yet. pdd-prove removes this and proves the body.
-#[verifier::external_body]
 pub fn determine_status(signals: SaleSignals) -> (status: SaleStatus)
     ensures
         the_first_sign_in_priority_order_decides(signals, status),
 {
-    unimplemented!()
+    if signals.on_sale {
+        SaleStatus::OnSale
+    } else if signals.accepting_reservations {
+        SaleStatus::AcceptingReservations
+    } else if signals.coming_soon {
+        SaleStatus::ComingSoon
+    } else if signals.out_of_stock {
+        SaleStatus::OutOfStock
+    } else if signals.reservations_closed {
+        SaleStatus::ReservationsClosed
+    } else if signals.end_of_sale {
+        SaleStatus::EndOfSale
+    } else {
+        SaleStatus::Unknown
+    }
 }
 
 /// Whether search and notifications include a page of this status unless asked otherwise.
-// TRUSTED: planning stub, not implemented yet. pdd-prove removes this and proves the body.
-#[verifier::external_body]
 pub fn is_listed_by_default(status: SaleStatus) -> (listed: bool)
     ensures
         only_on_sale_reserving_soon_and_unknown_are_listed(status, listed),
 {
-    unimplemented!()
+    match status {
+        SaleStatus::OnSale
+        | SaleStatus::AcceptingReservations
+        | SaleStatus::ComingSoon
+        | SaleStatus::Unknown => true,
+        SaleStatus::OutOfStock | SaleStatus::ReservationsClosed | SaleStatus::EndOfSale => false,
+    }
 }
 
 } // verus!

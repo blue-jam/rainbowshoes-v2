@@ -1,5 +1,7 @@
 //! Which rows one page of a list shows.
 
+#[cfg(verus_only)]
+use vstd::arithmetic::mul::lemma_mul_nonnegative;
 use vstd::prelude::*;
 
 verus! {
@@ -45,15 +47,32 @@ pub open spec fn offset_counts_the_earlier_rows_without_overflow(window: PageWin
 }
 
 /// Turns the numbers a caller asked for into a page that is safe to query. Any input is accepted.
-// TRUSTED: planning stub, not implemented yet. pdd-prove removes this and proves the body.
-#[verifier::external_body]
 pub fn page_window(page: i64, per_page: i64) -> (window: PageWindow)
     ensures
         per_page_is_limited_to_1_through_100(per_page, window),
         a_negative_page_becomes_page_0(page, window),
         offset_counts_the_earlier_rows_without_overflow(window),
 {
-    unimplemented!()
+    let per_page = if per_page < 1 {
+        1
+    } else if per_page > 100 {
+        100
+    } else {
+        per_page
+    };
+    let page = if page < 0 {
+        0
+    } else {
+        page
+    };
+    proof {
+        lemma_mul_nonnegative(page as int, per_page as int);
+    }
+    let offset = match page.checked_mul(per_page) {
+        Some(offset) => offset,
+        None => i64::MAX,
+    };
+    PageWindow { page, per_page, offset }
 }
 
 } // verus!
