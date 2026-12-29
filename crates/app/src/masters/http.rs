@@ -101,6 +101,8 @@ impl PoliteClient {
         let response = self
             .queries
             .head(url)
+            // The worker's heartbeat waits for this answer.
+            .timeout(Duration::from_secs(20))
             .send()
             .await
             .with_context(|| format!("asking about {url}"))?;

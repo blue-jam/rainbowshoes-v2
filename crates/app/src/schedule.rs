@@ -12,8 +12,8 @@ const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const LONGEST: Duration = Duration::from_secs(35 * 24 * 60 * 60);
 /// How often the worker asks whether an import is due.
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
-/// How long a failed import waits before the next try, to spare the sources.
-const RETRY_AFTER: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long a failed import waits before the next try. A try downloads the whole dump.
+const RETRY_AFTER: Duration = DAY;
 
 /// What the age of the last import says, before asking about the dump.
 pub enum Due {
@@ -86,7 +86,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_import_waits_six_hours() {
+    fn a_failed_import_waits_a_day() {
         let now = Instant::now();
         let mut schedule = Schedule::default();
         schedule.finished(false, now);
