@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE works w SET name = u.name, source_url = u.url, updated_at = now()\n             FROM UNNEST($1::text[], $2::text[], $3::text[]) AS u(id, name, url)\n             WHERE w.wikidata_id = u.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1e654ed529d51006044b2c7fe981cf29c13b4ea687b9466725aae25995602bc9"
+}

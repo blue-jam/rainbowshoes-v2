@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO works (wikidata_id, name, source_url)\n             SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "52e55e9d60d4e06e346bf17a10876c0e24e931cfc7f8b42893f2be4ed2303035"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE master_imports\n                 SET finished_at = clock_timestamp(), committed = true, dump_version = $2\n                 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f35847a035d82ae76d861c7facf85ed1f796d059279c51de310225c186142fe4"
+}

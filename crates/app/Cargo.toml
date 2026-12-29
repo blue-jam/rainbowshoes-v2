@@ -10,17 +10,25 @@ default-run = "api"
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+bytes.workspace = true
+bzip2.workspace = true
+httpdate.workspace = true
+quick-xml.workspace = true
 rainbowshoes-domain = { path = "../domain" }
+reqwest.workspace = true
+rustls.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+unicode-normalization.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 vstd.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
 tower.workspace = true
 
 [package.metadata.verus]

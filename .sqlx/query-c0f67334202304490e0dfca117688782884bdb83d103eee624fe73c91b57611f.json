@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO work_relations (work_id, related_work_id)\n             SELECT LEAST(w.id, other.id), GREATEST(w.id, other.id)\n             FROM UNNEST($1::text[], $2::text[]) AS u(id, related)\n             JOIN works w ON w.wikidata_id = u.id\n             JOIN works other ON other.wikidata_id = u.related\n             WHERE w.id <> other.id\n             ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c0f67334202304490e0dfca117688782884bdb83d103eee624fe73c91b57611f"
+}

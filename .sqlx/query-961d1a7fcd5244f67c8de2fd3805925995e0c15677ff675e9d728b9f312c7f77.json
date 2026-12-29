@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO work_nicknames (work_id, name)\n             SELECT w.id, u.name\n             FROM UNNEST($1::text[], $2::text[]) AS u(id, name)\n             JOIN works w ON w.wikidata_id = u.id\n             ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "961d1a7fcd5244f67c8de2fd3805925995e0c15677ff675e9d728b9f312c7f77"
+}

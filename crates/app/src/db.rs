@@ -2,6 +2,9 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+
+use crate::schedule::History;
+
 use vstd::prelude::*;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
@@ -26,6 +29,16 @@ pub async fn ping(db: &Db) -> bool {
 } // verus!
 
 impl Db {
+    /// For tests, which get their own database from `sqlx::test`.
+    pub fn from_pool(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// For the adapters in this crate.
+    pub(crate) fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
     /// Creates a pool that connects when first used.
     pub fn connect_lazy(url: &str) -> anyhow::Result<Self> {
         let pool = PgPoolOptions::new()
@@ -33,6 +46,11 @@ impl Db {
             .acquire_timeout(Duration::from_secs(3))
             .connect_lazy(url)?;
         Ok(Self { pool })
+    }
+
+    /// What is recorded about earlier imports of the masters.
+    pub async fn import_history(&self) -> anyhow::Result<History> {
+        Ok(crate::masters::store::history(&self.pool).await?)
     }
 
     pub async fn migrate(&self) -> anyhow::Result<()> {
