@@ -59,9 +59,16 @@ pub struct Masters {
 pub fn clean_text(text: &str) -> String {
     let normalized: String = text
         .nfkc()
+        .filter(|c| !is_invisible(*c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     normalized.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Characters that show nothing: a soft hyphen, zero-width characters and direction marks.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{2064}' | '\u{feff}')
 }
 
 /// What makes two names the same one: `clean_text` without any white space, so that
@@ -90,6 +97,12 @@ mod tests {
     #[test]
     fn text_is_nfkc_with_single_spaces() {
         assert_eq!(clean_text("  ｱｲﾄﾞﾙ　　Ａ１ \u{0}x "), "アイドル A1 x");
+    }
+
+    #[test]
+    fn invisible_characters_are_dropped() {
+        assert_eq!(clean_text("青\u{200e}空\u{200b}"), "青空");
+        assert_eq!(clean_text("\u{200b}"), "");
     }
 
     #[test]

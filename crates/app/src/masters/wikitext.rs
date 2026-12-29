@@ -426,19 +426,51 @@ fn strip_comments_and_refs(text: &str) -> String {
     let text = remove_between(text, "<!--", "-->");
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
+    // Once no closing tag is left there is no need to look again for each later opening one.
+    let mut closers_left = true;
     while let Some(at) = rest.find("<ref") {
         out.push_str(&rest[..at]);
         let tail = &rest[at..];
-        let Some(close) = tail.find('>') else {
-            rest = tail;
-            break;
+        let Some(close) = tag_end(tail) else {
+            out.push('<');
+            rest = &tail[1..];
+            continue;
         };
         if tail[..close].ends_with('/') || tail.starts_with("<references") {
             rest = &tail[close + 1..];
-        } else if let Some(end) = tail.find("</ref>") {
-            rest = &tail[end + "</ref>".len()..];
-        } else {
-            rest = &tail[close + 1..];
+            continue;
+        }
+        let end = closers_left.then(|| tail.find("</ref>")).flatten();
+        closers_left = end.is_some();
+        rest = match end {
+            Some(end) => &tail[end + "</ref>".len()..],
+            None => &tail[close + 1..],
+        };
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where the tag that starts `text` closes, on the same line.
+fn tag_end(text: &str) -> Option<usize> {
+    let at = text.find(['>', '\n'])?;
+    text[at..].starts_with('>').then_some(at)
+}
+
+/// Removes HTML tags. A `<` that starts no tag, as in "身長 < 150cm", is text.
+fn without_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let named = tail[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/');
+        match named.then(|| tag_end(tail)).flatten() {
+            Some(end) => rest = &tail[end + 1..],
+            None => {
+                out.push('<');
+                rest = &tail[1..];
+            }
         }
     }
     out.push_str(rest);
@@ -463,19 +495,7 @@ fn remove_between(text: &str, open: &str, close: &str) -> String {
 fn plain(text: &str, links: &mut Vec<String>) -> String {
     let text = expand(text, "{{", "}}", &mut |inner| template(inner, links));
     let text = expand(&text, "[[", "]]", &mut |inner| link(inner, links));
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text.as_str();
-    while let Some(at) = rest.find('<') {
-        out.push_str(&rest[..at]);
-        match rest[at..].find('>') {
-            Some(end) => rest = &rest[at + end + 1..],
-            None => {
-                rest = &rest[at..];
-                break;
-            }
-        }
-    }
-    out.push_str(rest);
+    let out = without_tags(&text);
     out.replace("'''", "")
         .replace("''", "")
         .replace("&nbsp;", " ")
@@ -670,6 +690,24 @@ mod tests {
         assert_eq!(names(&article), ["一番星", "二番星", "三番星"]);
         let groups: Vec<&str> = article.groups.iter().map(|g| g.name.as_str()).collect();
         assert_eq!(groups, ["星の学校", "天文部"]);
+    }
+
+    #[test]
+    fn a_less_than_sign_in_prose_removes_nothing() {
+        let text =
+            "== 登場人物 ==\n身長 < 150cm\n; 一番星<br />\n; 二番星\n<span>x</span>\n; 三番星\n";
+        assert_eq!(
+            names(&parse(text, Page::Work)),
+            ["一番星", "二番星", "三番星"]
+        );
+    }
+
+    #[test]
+    fn many_unclosed_references_are_read_quickly() {
+        let text = format!("== 登場人物 ==\n{}\n; 一番星\n", "<ref>".repeat(100_000));
+        let start = std::time::Instant::now();
+        assert_eq!(names(&parse(&text, Page::Work)), ["一番星"]);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use anyhow::{Context, ensure};
+use anyhow::ensure;
 use serde_json::Value;
 
 use super::http::PoliteClient;
@@ -10,8 +10,8 @@ use super::http::PoliteClient;
 /// The most titles the API takes in one request.
 pub const BATCH: usize = 50;
 
-/// The wikitext of each requested title that exists, redirects followed. Missing pages are left
-/// out.
+/// The wikitext of each requested title the wiki has a text for, redirects followed. A page that
+/// was deleted or hidden, or a title of another wiki, is left out: it won't appear by asking again.
 pub async fn fetch(
     client: &PoliteClient,
     endpoint: &str,
@@ -32,7 +32,6 @@ pub async fn fetch(
     ];
     let mut renames: HashMap<String, String> = HashMap::new();
     let mut contents: HashMap<String, String> = HashMap::new();
-    let mut waiting: Vec<String> = Vec::new();
     let mut continuation: Vec<(String, String)> = Vec::new();
     loop {
         let mut form: Vec<(&str, &str)> = base.to_vec();
@@ -46,19 +45,18 @@ pub async fn fetch(
                 }
             }
         }
-        for page in query["pages"]
-            .as_array()
-            .context("the wiki answered without pages")?
-        {
+        // A title on another wiki is answered under "interwiki", without pages.
+        let pages = query["pages"].as_array();
+        ensure!(
+            pages.is_some() || query["interwiki"].is_array(),
+            "the wiki answered without pages"
+        );
+        for page in pages.into_iter().flatten() {
             let Some(title) = page["title"].as_str() else {
                 continue;
             };
-            match page["revisions"][0]["slots"]["main"]["content"].as_str() {
-                Some(text) => {
-                    contents.insert(title.to_owned(), text.to_owned());
-                }
-                None if page.get("missing").is_some() || page.get("invalid").is_some() => {}
-                None => waiting.push(title.to_owned()),
+            if let Some(text) = page["revisions"][0]["slots"]["main"]["content"].as_str() {
+                contents.insert(title.to_owned(), text.to_owned());
             }
         }
         match body["continue"].as_object() {
@@ -73,10 +71,6 @@ pub async fn fetch(
             None => break,
         }
     }
-    ensure!(
-        waiting.iter().all(|title| contents.contains_key(title)),
-        "the wiki left pages without their text"
-    );
     let mut found = HashMap::new();
     for title in titles {
         let mut target = title;

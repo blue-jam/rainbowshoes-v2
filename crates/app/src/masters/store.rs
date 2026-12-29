@@ -1,8 +1,9 @@
 //! The master tables in PostgreSQL.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 use rainbowshoes_domain::master::{Change, MasterKey};
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -30,7 +31,7 @@ pub async fn imported_this_week(pool: &PgPool) -> sqlx::Result<bool> {
 }
 
 pub async fn begin(pool: &PgPool) -> sqlx::Result<Loaded> {
-    let mut transaction = pool.begin().await?;
+    let mut transaction = connect(pool).await?;
     sqlx::query!("SELECT pg_advisory_xact_lock($1)", IMPORT_LOCK)
         .execute(&mut *transaction)
         .await?;
@@ -61,6 +62,21 @@ pub async fn begin(pool: &PgPool) -> sqlx::Result<Loaded> {
         characters,
         groups,
     })
+}
+
+/// Opens the transaction, waiting out a short outage: the fetch before it took many minutes and
+/// is lost if this fails.
+async fn connect(pool: &PgPool) -> sqlx::Result<Transaction<'static, Postgres>> {
+    for _ in 1..5 {
+        match pool.begin().await {
+            Ok(transaction) => return Ok(transaction),
+            Err(error) => {
+                tracing::warn!(%error, "Connecting to the database failed; trying again");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        }
+    }
+    pool.begin().await
 }
 
 /// The rows to write, column by column.
@@ -173,10 +189,19 @@ pub async fn save(
         updated_groups = groups.updates.ids.len(),
         "Writing masters"
     );
-    save_works(&mut transaction, &works).await?;
-    save_characters(&mut transaction, &characters).await?;
-    save_groups(&mut transaction, &groups).await?;
-    transaction.commit().await?;
+    // An error here drops the transaction, which rolls it back.
+    async {
+        save_works(&mut transaction, &works).await?;
+        save_characters(&mut transaction, &characters).await?;
+        save_groups(&mut transaction, &groups).await
+    }
+    .await
+    .context("nothing was saved")?;
+    // A lost answer to COMMIT leaves open whether the server committed.
+    transaction
+        .commit()
+        .await
+        .context("the commit was not confirmed")?;
     Ok(())
 }
 
@@ -356,4 +381,15 @@ async fn save_groups(
     .execute(&mut **transaction)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_skipped_row_is_an_error() {
+        assert!(all_written(2, 2).is_ok());
+        assert!(all_written(1, 2).is_err());
+    }
 }

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::wikidata::Wikidata;
+use super::wikidata::{Wikidata, Work};
 use super::wikitext::Article;
 use super::{Entry, MAX_NAME_CHARS, Masters, clean_aliases, clean_text, name_key};
 
@@ -61,36 +61,17 @@ impl Folding {
                 }
             }
         }
+        let mut targets: BTreeMap<&String, String> = BTreeMap::new();
+        for (id, work) in data.works.iter().filter(|(_, work)| gets_a_row(&work.name)) {
+            if let Some(target) = fold_target(data, &originals, id, work) {
+                targets.insert(id, target);
+            }
+        }
         let rows = data
             .works
             .iter()
             .filter(|(_, work)| gets_a_row(&work.name))
-            .map(|(id, work)| {
-                let mut roots = BTreeSet::new();
-                find_roots(data, id, &mut BTreeSet::new(), &mut roots);
-                roots.remove(id);
-                let title = name_key(&work.name);
-                let mut row = match roots.len() {
-                    1 => roots.first().cloned(),
-                    // Several originals: only one with the same title is surely this work.
-                    _ => first_id(
-                        roots
-                            .iter()
-                            .filter(|root| name_key(&data.works[*root].name) == title),
-                    ),
-                };
-                if row.is_none() && roots.is_empty() && !work.original {
-                    let same_title = work.franchises.iter().flat_map(|franchise| {
-                        originals
-                            .get(&(franchise.as_str(), title.clone()))
-                            .into_iter()
-                            .flatten()
-                            .copied()
-                    });
-                    row = first_id(same_title);
-                }
-                (id.clone(), row.unwrap_or_else(|| id.clone()))
-            })
+            .map(|(id, _)| (id.clone(), end_of_folds(data, &targets, id)))
             .collect();
         Self(rows)
     }
@@ -99,6 +80,59 @@ impl Folding {
     pub fn row_of(&self, id: &str) -> Option<&String> {
         self.0.get(id)
     }
+}
+
+/// The one work `id` should be folded into, if the data points to one. That work may itself be
+/// folded further; `end_of_folds` follows.
+fn fold_target(
+    data: &Wikidata,
+    originals: &BTreeMap<(&str, String), Vec<&String>>,
+    id: &String,
+    work: &Work,
+) -> Option<String> {
+    let mut roots = BTreeSet::new();
+    find_roots(data, id, &mut BTreeSet::new(), &mut roots);
+    roots.remove(id);
+    let title = name_key(&work.name);
+    let target = match roots.len() {
+        0 if !work.original => first_id(work.franchises.iter().flat_map(|franchise| {
+            originals
+                .get(&(franchise.as_str(), title.clone()))
+                .into_iter()
+                .flatten()
+                .copied()
+        })),
+        1 => roots.pop_first(),
+        // Several originals: only one with the same title is surely this work.
+        _ => {
+            let mut same = roots
+                .into_iter()
+                .filter(|root| name_key(&data.works[root].name) == title);
+            same.next().filter(|_| same.next().is_none())
+        }
+    }?;
+    // A manga or light novel made from another work keeps its own row unless it carries that
+    // work's title: a spin-off is a work of its own, a comic of the same story is not.
+    let spin_off = work.original && !title.starts_with(&name_key(&data.works[&target].name));
+    (!spin_off).then_some(target)
+}
+
+/// The work at the end of the folds from `id`, which is never itself folded elsewhere. Works that
+/// fold into each other meet at one of them: a manga or light novel first, then the smallest ID.
+fn end_of_folds(data: &Wikidata, targets: &BTreeMap<&String, String>, id: &str) -> String {
+    let mut path = vec![id.to_owned()];
+    let mut current = id.to_owned();
+    while let Some(target) = targets.get(&current) {
+        if let Some(start) = path.iter().position(|seen| seen == target) {
+            return path
+                .drain(start..)
+                .min_by_key(|id| (!data.works[id].original, id.len(), id.clone()))
+                .unwrap_or(current);
+        }
+        path.push(target.clone());
+        current = target.clone();
+    }
+    current
 }
 
 /// The listed works at the ends of the "based on" chains that start at `id`.
@@ -277,7 +311,7 @@ pub fn assemble(data: Wikidata, folding: &Folding, casts: Vec<Cast>) -> Masters 
 
 #[cfg(test)]
 mod tests {
-    use super::super::wikidata::{Character, Work};
+    use super::super::wikidata::Character;
     use super::super::wikitext;
     use super::*;
 
@@ -304,19 +338,71 @@ mod tests {
         }
     }
 
+    /// Every fold ends at a work that keeps its row.
     fn row<'a>(folding: &'a Folding, id: &str) -> &'a str {
-        folding.row_of(id).unwrap()
+        let row = folding.row_of(id).unwrap();
+        assert_eq!(
+            folding.row_of(row),
+            Some(row),
+            "{id} folds into a folded work"
+        );
+        row
     }
 
     #[test]
     fn an_adaptation_folds_into_the_original_at_the_end_of_the_chain() {
         let data = data(vec![
             ("Q1", work("星の本", true, &[])),
-            ("Q2", work("星の漫画", true, &["Q1"])),
+            ("Q2", work("星の本 漫画版", true, &["Q1"])),
             ("Q3", work("星のアニメ", false, &["Q2"])),
         ]);
         let folding = Folding::new(&data);
         assert_eq!(["Q1", "Q2", "Q3"].map(|id| row(&folding, id)), ["Q1"; 3]);
+    }
+
+    #[test]
+    fn a_spin_off_keeps_its_row_and_its_adaptations_fold_into_it() {
+        let data = data(vec![
+            ("Q1", work("星", true, &[])),
+            ("Q2", work("外伝の月", true, &["Q1"])),
+            ("Q3", work("月のアニメ", false, &["Q2"])),
+        ]);
+        let folding = Folding::new(&data);
+        assert_eq!(row(&folding, "Q2"), "Q2");
+        assert_eq!(row(&folding, "Q3"), "Q1");
+    }
+
+    #[test]
+    fn folds_are_followed_to_a_work_that_keeps_its_row() {
+        let franchised = |name, original, based_on: &[&str]| Work {
+            franchises: set(&["Q100"]),
+            ..work(name, original, based_on)
+        };
+        // A comic of an anime, a comic of a novel that the anime folds into by title, and a
+        // second season based on the first.
+        let data = data(vec![
+            ("Q1", franchised("星", false, &[])),
+            ("Q2", franchised("星", true, &["Q1"])),
+            ("Q10", franchised("月", true, &["Q20"])),
+            ("Q20", work("月", true, &[])),
+            ("Q30", franchised("月", false, &[])),
+            ("Q31", work("月の第二期", false, &["Q30"])),
+        ]);
+        let folding = Folding::new(&data);
+        assert_eq!(["Q1", "Q2"].map(|id| row(&folding, id)), ["Q2"; 2]);
+        for id in ["Q10", "Q20", "Q30", "Q31"] {
+            assert_eq!(row(&folding, id), "Q20", "{id}");
+        }
+    }
+
+    #[test]
+    fn two_originals_with_the_same_title_do_not_decide() {
+        let data = data(vec![
+            ("Q1", work("星", true, &[])),
+            ("Q2", work("星", true, &[])),
+            ("Q3", work("星", false, &["Q1", "Q2"])),
+        ]);
+        assert_eq!(row(&Folding::new(&data), "Q3"), "Q3");
     }
 
     #[test]
@@ -352,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn works_based_on_each_other_do_not_loop() {
+    fn works_based_on_each_other_keep_their_rows() {
         let data = data(vec![
             ("Q1", work("甲", false, &["Q2"])),
             ("Q2", work("乙", false, &["Q1"])),

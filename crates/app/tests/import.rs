@@ -64,6 +64,7 @@ async fn sparql(State(world): State<Shared>, Form(form): Form<Vec<(String, Strin
         vec![
             json!({ "c": item("Q50"), "l": text("青空ひかり"), "w": item("Q2") }),
             json!({ "c": item("Q51"), "l": text("月野しずく"), "w": item("Q2") }),
+            json!({ "c": item("Q52"), "l": text("雲居そら"), "w": item("Q2") }),
         ]
     } else if query.starts_with("SELECT DISTINCT ?c ?a ") && anime {
         vec![json!({ "c": item("Q50"), "a": text("ぴかりん") })]
@@ -171,6 +172,7 @@ async fn a_first_import_writes_every_table(pool: PgPool) {
         .await,
         [
             "月野 しずく/つきの しずく/t",
+            "雲居そら/f",
             "青空 ひかり/青空/ひかり/あおぞら ひかり/t"
         ]
     );
@@ -182,7 +184,7 @@ async fn a_first_import_writes_every_table(pool: PgPool) {
         strings(&pool, "SELECT name FROM character_groups").await,
         ["こもれび団"]
     );
-    assert_eq!(row_counts(&pool).await, ["1", "2", "2", "1", "2", "1", "2"]);
+    assert_eq!(row_counts(&pool).await, ["1", "2", "3", "1", "3", "1", "2"]);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -200,7 +202,8 @@ async fn a_later_import_updates_rows_and_deletes_nothing(pool: PgPool) {
     {
         let mut world = world.lock().unwrap();
         world.work_name = "新しい題".to_owned();
-        world.article = "== 登場人物 ==\n; 青空　ひかり\n".to_owned();
+        world.article =
+            "== 登場人物 ==\n=== こもれび 団 ===\n; 青空　ひかり\n; 月野 しずく\n".to_owned();
         world.reading = None;
     }
     assert!(matches!(
@@ -210,11 +213,16 @@ async fn a_later_import_updates_rows_and_deletes_nothing(pool: PgPool) {
 
     assert_eq!(strings(&pool, ids).await, before);
     assert_eq!(strings(&pool, "SELECT name FROM works").await, ["新しい題"]);
-    // Neither source gives readings now, and the group left the article: both stay.
+    // The same group under a respelled heading is renamed, not added.
+    assert_eq!(
+        strings(&pool, "SELECT name FROM character_groups").await,
+        ["こもれび 団"]
+    );
+    // Neither source gives these readings now: they stay.
     assert_eq!(
         strings(
             &pool,
-            "SELECT reading FROM characters ORDER BY reading COLLATE \"C\""
+            "SELECT reading FROM characters WHERE reading IS NOT NULL ORDER BY reading COLLATE \"C\""
         )
         .await,
         ["あおぞら ひかり", "つきの しずく"]

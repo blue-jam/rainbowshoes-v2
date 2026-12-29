@@ -26,7 +26,7 @@ impl Sources {
     }
 }
 
-/// Fails unless every request succeeded.
+/// Fails unless every request succeeded. A listed article the wiki has no text for is left out.
 pub async fn fetch(client: &PoliteClient, sources: &Sources) -> anyhow::Result<Masters> {
     let data = wikidata::fetch(client, &sources.sparql).await?;
     ensure!(!data.works.is_empty(), "Wikidata listed no works");
@@ -41,10 +41,12 @@ pub async fn fetch(client: &PoliteClient, sources: &Sources) -> anyhow::Result<M
     let mut casts = Vec::new();
     let mut lists: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let titles: Vec<String> = articles.keys().cloned().collect();
+    let mut unreadable = 0;
     for batch in titles.chunks(wikipedia::BATCH) {
         let pages = wikipedia::fetch(client, &sources.wiki_api, batch).await?;
         for title in batch {
             let Some(text) = pages.get(title) else {
+                unreadable += 1;
                 continue;
             };
             let article = wikitext::parse(text, Page::Work);
@@ -63,11 +65,15 @@ pub async fn fetch(client: &PoliteClient, sources: &Sources) -> anyhow::Result<M
     for batch in titles.chunks(wikipedia::BATCH) {
         let pages = wikipedia::fetch(client, &sources.wiki_api, batch).await?;
         for title in batch {
-            if let Some(text) = pages.get(title) {
-                let article = wikitext::parse(text, Page::CharacterList);
-                casts.push(Cast::new(title, &lists[title], article));
+            match pages.get(title) {
+                Some(text) => {
+                    let article = wikitext::parse(text, Page::CharacterList);
+                    casts.push(Cast::new(title, &lists[title], article));
+                }
+                None => unreadable += 1,
             }
         }
     }
+    tracing::info!(unreadable, "Wikipedia articles read");
     Ok(assemble(data, &folding, casts))
 }

@@ -13,8 +13,9 @@ const USER_AGENT: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (https://github.com/blue-jam/rainbowshoes-v2)"
 );
-const ATTEMPTS: u32 = 5;
-const LONGEST_WAIT: Duration = Duration::from_secs(300);
+/// With a pause of one second, a source may be away for about four minutes.
+const ATTEMPTS: u32 = 8;
+const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
 
 pub struct PoliteClient {
     client: Client,
@@ -88,7 +89,8 @@ impl PoliteClient {
             };
             if attempt < ATTEMPTS {
                 let backoff = self.pause * 2u32.pow(attempt);
-                tokio::time::sleep(wait.unwrap_or(backoff).min(LONGEST_WAIT)).await;
+                let wait = wait.map_or(backoff, |asked| asked.max(backoff));
+                tokio::time::sleep(wait.min(LONGEST_WAIT)).await;
             }
         }
         bail!("{url} failed {ATTEMPTS} times")
