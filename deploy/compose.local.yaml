@@ -14,6 +14,9 @@ services:
   worker:
     image: rainbowshoes-api:local
     pull_policy: never
+    # Trying the images must not crawl the shop: this database doesn't share production's pace.
+    environment:
+      CRAWL_AMNIBUS: "off"
   opensearch:
     image: rainbowshoes-opensearch:local
     pull_policy: build

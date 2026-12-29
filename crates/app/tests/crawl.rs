@@ -691,6 +691,8 @@ async fn a_work_listing_that_is_not_read_whole_saves_nothing(pool: PgPool) {
         work_listing(1, &[card(1, "缶バッジ", &[], "在庫あり")]),
         work_listing(1, &[card(1, "缶バッジ", &["10個入"], "在庫あり")]),
         work_listing(1, &[card(1, "缶バッジ", &["¥ 990 / ¥ 90"], "在庫あり")]),
+        work_listing(1, &[card(1, "缶バッジ", &["¥ 18，975"], "在庫あり")]),
+        work_listing(1, &[card(1, "缶バッジ", &["¥ 18 975"], "在庫あり")]),
         work_listing(1, &[card(1, "缶バッジ", &["¥ 990"], " ")]),
         work_listing(2, &[good.clone(), good.clone()]),
         // A card outside the block of cards is not of this listing.
@@ -884,4 +886,152 @@ async fn a_crawl_that_asks_nothing_delays_nothing(pool: PgPool) {
             .await
             .unwrap();
     assert!(due);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_next_page_follows_only_a_page_that_was_saved_or_had_nothing_to_save(pool: PgPool) {
+    let (world, base) = serve().await;
+    let listed = [entry(1, "缶バッジ", "IN_STOCK", "星の漫画")];
+    put(&world, "/products/list", StatusCode::OK, &arrivals(&listed));
+    let mut crawler = crawler(&pool, &base);
+    assert!(matches!(crawl(&mut crawler).await, CrawlOutcome::Committed));
+    let run = |query: &'static str| {
+        let pool = pool.clone();
+        async move { sqlx::raw_sql(query).execute(&pool).await.unwrap() }
+    };
+    let next_page = || async {
+        sqlx::query_scalar::<_, i32>("SELECT next_page FROM site_works WHERE title_ids = '7,8'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let target = Target::Work {
+        title_ids: "7,8".to_owned(),
+        title: "星の漫画".to_owned(),
+        page: 1,
+    };
+    let page = |name: &str| {
+        let cards: Vec<String> = (1..=50)
+            .map(|id| card(id, name, &["¥ 990（税込）"], "在庫あり"))
+            .collect();
+        work_listing(51, &cards)
+    };
+
+    // Names too long to be saved: there is nothing to write, and the listing goes on.
+    let path = "/products/title/7,8?page=1";
+    put(&world, path, StatusCode::OK, &page(&"あ".repeat(10_000)));
+    let outcome = run_crawl(&mut crawler, target.clone()).await.unwrap();
+    assert!(matches!(outcome, CrawlOutcome::NothingWritable));
+    assert_eq!(next_page().await, 2);
+
+    // A page that isn't saved is not left behind for the one after it.
+    put(&world, path, StatusCode::OK, &page("缶バッジ"));
+    run(
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'no'; END $$;
+         CREATE CONSTRAINT TRIGGER at_commit AFTER INSERT ON offers
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse();",
+    )
+    .await;
+    let outcome = run_crawl(&mut crawler, target.clone()).await.unwrap();
+    assert!(matches!(outcome, CrawlOutcome::SaveFailed));
+    assert_eq!(next_page().await, 1);
+
+    run("UPDATE site_works SET next_page = 2; ALTER TABLE offers RENAME TO gone").await;
+    let outcome = run_crawl(&mut crawler, target).await.unwrap();
+    assert!(matches!(outcome, CrawlOutcome::LoadFailed));
+    assert_eq!(next_page().await, 1);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_failure_does_not_shorten_the_delay_robots_txt_asks_for(pool: PgPool) {
+    let (world, base) = serve().await;
+    put(
+        &world,
+        "/robots.txt",
+        StatusCode::OK,
+        "User-agent: *\nCrawl-delay: 900\n",
+    );
+    put(
+        &world,
+        "/products/list",
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "",
+    );
+    let shop = Shop {
+        interval: Duration::from_millis(1),
+        ..shop(&base)
+    };
+    let mut crawler = Crawler::new(Db::from_pool(pool.clone()), shop).unwrap();
+    // The request after robots.txt would wait 900 seconds: give it its turn at once.
+    sqlx::raw_sql(
+        "CREATE FUNCTION no_wait() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+             IF OLD.requests = 1 AND NEW.requests = 1 THEN
+                 NEW.next_request_at = clock_timestamp();
+             END IF;
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER no_wait BEFORE UPDATE ON crawl_sites
+         FOR EACH ROW EXECUTE FUNCTION no_wait();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        crawl(&mut crawler).await,
+        CrawlOutcome::FetchFailed
+    ));
+    let rest: f64 = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM next_request_at - clock_timestamp())::float8 FROM crawl_sites",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(rest > 890.0, "{rest}");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_failed_page_leaves_the_shop_alone_for_a_while(pool: PgPool) {
+    let (world, base) = serve().await;
+    put(&world, "/robots.txt", StatusCode::OK, "User-agent: *\n");
+    put(
+        &world,
+        "/products/list",
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "",
+    );
+    let shop = Shop {
+        interval: Duration::from_secs(1),
+        ..shop(&base)
+    };
+    let mut crawler = Crawler::new(Db::from_pool(pool.clone()), shop).unwrap();
+    assert!(matches!(
+        crawl(&mut crawler).await,
+        CrawlOutcome::FetchFailed
+    ));
+    let rest: f64 = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM next_request_at - clock_timestamp())::float8 FROM crawl_sites",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(rest > 18.0, "{rest}");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_redirect_to_a_challenge_stops_the_crawl(pool: PgPool) {
+    let (world, base) = serve().await;
+    put(&world, "/robots.txt", StatusCode::OK, "User-agent: *\n");
+    put(
+        &world,
+        "/products/list",
+        StatusCode::FOUND,
+        "/Captcha?back=1",
+    );
+    assert!(matches!(
+        crawl(&mut crawler(&pool, &base)).await,
+        CrawlOutcome::FetchFailed
+    ));
+    assert!(stopped(&pool).await);
 }

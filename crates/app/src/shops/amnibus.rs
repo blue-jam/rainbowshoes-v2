@@ -282,13 +282,19 @@ fn yen(price: &str) -> anyhow::Result<i32> {
     let (Some(_), Some(after), None) = (parts.next(), parts.next(), parts.next()) else {
         bail!("not a price: {price:?}");
     };
-    let digits: String = after
-        .trim_start()
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == ',')
-        .filter(char::is_ascii_digit)
-        .collect();
-    digits
+    // Only the note on the tax may follow: a number written another way is not cut short.
+    let after = after.trim_start();
+    let end = after
+        .find(|c: char| !c.is_ascii_digit() && c != ',')
+        .unwrap_or(after.len());
+    let (number, note) = after.split_at(end);
+    let note = note.trim_start();
+    ensure!(
+        note.is_empty() || note.starts_with(['（', '(']),
+        "not a price: {price:?}"
+    );
+    number
+        .replace(',', "")
         .parse()
         .with_context(|| format!("not a price: {price:?}"))
 }

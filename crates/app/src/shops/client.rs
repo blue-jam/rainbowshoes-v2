@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
-use reqwest::{Client, StatusCode, redirect};
+use reqwest::{Client, StatusCode, header, redirect};
 use sqlx::PgPool;
 
 use super::robots::Robots;
@@ -29,6 +29,11 @@ const CHALLENGES: [&str; 4] = [
     "awswaf",
     "just a moment...",
 ];
+
+fn asks_for_a_person(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    CHALLENGES.iter().any(|word| text.contains(word))
+}
 
 /// A response that arrived. Bytes that aren't UTF-8 are replaced, so that a page that asks for
 /// a person is still recognised, and `is_utf8` says that nothing else may be read from it.
@@ -127,8 +132,13 @@ impl ShopClient {
         }
     }
 
+    /// The rest after a failure; never shorter than the delay robots.txt asks for.
     async fn back_off(&self) -> anyhow::Result<()> {
-        store::rest(&self.pool, self.site, self.interval * BACKOFF)
+        let delay = self
+            .robots
+            .as_ref()
+            .map_or(Duration::ZERO, |(robots, _)| robots.delay);
+        store::rest(&self.pool, self.site, (self.interval * BACKOFF).max(delay))
             .await
             .context("recording the pace failed")
     }
@@ -136,8 +146,7 @@ impl ShopClient {
     /// Called when a page that arrived couldn't be read: a page that asks for a person is a
     /// refusal too.
     pub async fn check_challenge(&mut self, body: &str) -> anyhow::Result<()> {
-        let body = body.to_ascii_lowercase();
-        if CHALLENGES.iter().any(|word| body.contains(word)) {
+        if asks_for_a_person(body) {
             self.stop("the shop answered with a page that asks for a person")
                 .await?;
         }
@@ -185,11 +194,8 @@ impl ShopClient {
         }
         self.check_challenge(&answer.body).await?;
         let gone = matches!(answer.status, StatusCode::NOT_FOUND | StatusCode::GONE);
-        let asks_for_a_person = CHALLENGES
-            .iter()
-            .any(|word| answer.body.to_ascii_lowercase().contains(word));
         ensure!(
-            gone && !asks_for_a_person,
+            gone && !asks_for_a_person(&answer.body),
             "robots.txt answered {} without rules",
             answer.status
         );
@@ -247,6 +253,10 @@ impl ShopClient {
             StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS | StatusCode::ACCEPTED
         ) || headers.contains_key("x-amzn-waf-action")
             || headers.contains_key("cf-mitigated")
+            || (status.is_redirection()
+                && headers
+                    .get(header::LOCATION)
+                    .is_some_and(|to| asks_for_a_person(&String::from_utf8_lossy(to.as_bytes()))))
         {
             return Ok(Sent::Refused(format!("{path} answered {status}")));
         }

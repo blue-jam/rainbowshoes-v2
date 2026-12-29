@@ -73,7 +73,7 @@ robots.txt、`/products/list`、`/products/title/2151?page=1` を1回ずつ、30
 | --- | --- |
 | robots.txt | `User-agent: *` は `Crawl-delay: 15` だけ |
 | 新着の JSON | `id` と `getPriceIncTaxMin` は整数、`isDiscontinued` は真偽値、ほかは文字列。50件すべてで `name` と `fullName` は同じ。見た状態のコードは `PRE_ORDER` だけ |
-| 作品の一覧 | `span#total-count` に件数。`a.itemCard` が50枚(全56件)。`p.itemCard__desc--title`、`p.itemCard__price--incTax`(「¥ 18,975（税込）」)、`div.itemCard__status` の中の `p` |
+| 作品の一覧 | `span#total-count` に件数。`div.itemCards` の中の `a.itemCard` が50枚(全56件)。`p.itemCard__desc--title`、`p.itemCard__price--incTax`(「¥ 18,975（税込）」)、`div.itemCard__status` の中の `p` |
 | 通常のページ | `captcha`、`challenge-platform`、`awswaf`、`Just a moment` の語はない |
 
 未確認: 状態の表記がないカードの有無、BOX の価格の表示、在庫切れなど `PRE_ORDER` 以外の表示、`itemCard` を使う別の欄(おすすめなど)の有無。状態の表記がないカードが実際にあると、その作品の一覧は取得失敗になる。
