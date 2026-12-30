@@ -128,7 +128,8 @@ pub fn can_save_text(id: &str, text: &str) -> (answer: bool)
     unimplemented!()
 }
 
-/// `detail_waiting`: some product has no saved text and was not tried today.
+/// `detail_waiting`: some product has no saved text, has fewer than 5 tries and was not tried
+/// today.
 /// `work_waiting`: some work's listing is due.
 // TRUSTED: planning stub; proven after the plan is approved.
 #[verifier::external_body]

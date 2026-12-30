@@ -312,7 +312,8 @@ pub open spec fn the_choice_follows_the_records(
 // TRUSTED: planning stub. To be: reads whether the shop is stopped, today's requests and hour
 // (JST), whether the new arrivals are due (no run of the new arrivals
 // started within the hour, whatever its outcome; runs that read a product's page don't count), the
-// product to read (no saved text, not tried today; untried ones first, then the newest), and the
+// product to read (no saved text, fewer than 5 tries, not tried today; untried ones first, then
+// the newest), and the
 // work's listing that is due (one under way first, then one not visited for 24 hours, the one
 // visited longest ago first). `None` when
 // a query fails. The `ensures` states none of this; tests on PostgreSQL check it.
