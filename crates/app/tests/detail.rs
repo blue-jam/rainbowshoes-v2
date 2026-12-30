@@ -512,3 +512,21 @@ async fn the_loop_reads_only_the_chosen_page_and_keeps_the_crawlers_limit(pool: 
     crawl_next(&mut crawler).await.unwrap();
     assert_eq!(asked(&world)[2..], ["/products/list"]);
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_text_that_no_offer_waits_for_is_not_a_success(pool: PgPool) {
+    let (world, base) = serve().await;
+    offer(&pool, "1", 0).await;
+    set(&pool, "UPDATE offers SET detail_text = 'もう読んだ'").await;
+    put(
+        &world,
+        "/products/detail/1",
+        StatusCode::OK,
+        &page("1", "本文"),
+    );
+    assert!(matches!(
+        run(&mut crawler(&pool, &base), "1").await,
+        DetailOutcome::SaveFailed
+    ));
+    assert_eq!(record(&pool, "1").await.0.as_deref(), Some("もう読んだ"));
+}
