@@ -155,8 +155,9 @@ pub open spec fn is_the_pages_text(text: Seq<char>, page: DetailPage) -> bool {
 // for a person, stops the crawl. It returns a page only when the response arrived, the page names
 // its product's digits in `og:url` and holds the block of the description. The text is that whole
 // block but the company's logo, with the notes, one line to each block element. On `None` the
-// client's `deferred` says whether no request was sent. The `ensures` states none of this; tests
-// against a stand-in shop check it.
+// client's `deferred` is true only when the shop could not be asked (its interval, the day's
+// limit or a stop); a path robots.txt forbids and an ID that is not digits leave it false, so
+// they count as tries. The `ensures` states none of this; tests against a stand-in shop check it.
 #[verifier::external_body]
 pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Option<DetailPage>)
     ensures
@@ -300,9 +301,11 @@ pub open spec fn the_choice_follows_the_records(
 }
 
 // TRUSTED: planning stub. To be: reads whether the shop is stopped, today's requests and hour
-// (JST), whether the new arrivals are due (runs that read a product's page don't count), the
+// (JST), whether the new arrivals are due (not read for an hour; runs that read a product's page
+// don't count), the
 // product to read (no saved text, not tried today; untried ones first, then the newest), and the
-// work's listing that is due (one under way first, then the one visited longest ago). `None` when
+// work's listing that is due (one under way first, then one not visited for 24 hours, the one
+// visited longest ago first). `None` when
 // a query fails. The `ensures` states none of this; tests on PostgreSQL check it.
 #[verifier::external_body]
 pub async fn read_waiting(crawler: &mut Crawler) -> (read: Option<Waiting>)
@@ -313,7 +316,7 @@ pub async fn read_waiting(crawler: &mut Crawler) -> (read: Option<Waiting>)
     unimplemented!()
 }
 
-/// The choice of the page to read now. The worker reads no page that this did not name.
+/// The choice of the page to read now. The crawl loop reads no page that this did not name.
 // TRUSTED: planning stub; proven after the plan is approved.
 #[verifier::external_body]
 pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextPage)
@@ -541,6 +544,15 @@ mod spots {
             assert(the_page_chosen_follows(read, 1000, NextPage::NewArrivals));
             let idle = Some(Waiting { day, detail: None, work: None });
             assert(the_page_chosen_follows(idle, 1000, NextPage::Nothing));
+            let stopped = ShopDay { stopped: true, ..due };
+            assert forall|id: String| true implies {
+                &&& the_page_chosen_follows(
+                    #[trigger] reading(stopped, Some(id), None),
+                    1000,
+                    NextPage::Nothing,
+                )
+                &&& the_page_chosen_follows(reading(due, Some(id), None), 0, NextPage::Nothing)
+            } by {}
             assert(the_page_chosen_follows(None, 1000, NextPage::ReadFailed));
             assert(!the_page_chosen_follows(None, 1000, NextPage::NewArrivals));
         }
