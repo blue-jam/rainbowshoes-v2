@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE offers SET detail_tries = GREATEST(detail_tries - 1, 0),\n                               detail_tried_on = $3::text::date\n             WHERE site = $1 AND site_product_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6405e2c7bca0dafaacd5cafd20a1f429e97a3412e80cf2157079b64a4c9d17fa"
+}

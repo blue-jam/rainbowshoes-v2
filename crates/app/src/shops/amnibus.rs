@@ -115,7 +115,7 @@ pub struct Detail {
 }
 
 /// Elements whose content starts and ends a line.
-const BLOCKS: [&str; 34] = [
+const BLOCKS: [&str; 40] = [
     "address",
     "article",
     "aside",
@@ -123,6 +123,8 @@ const BLOCKS: [&str; 34] = [
     "br",
     "caption",
     "dd",
+    "details",
+    "dialog",
     "div",
     "dl",
     "dt",
@@ -130,6 +132,7 @@ const BLOCKS: [&str; 34] = [
     "figcaption",
     "figure",
     "footer",
+    "form",
     "h1",
     "h2",
     "h3",
@@ -138,13 +141,16 @@ const BLOCKS: [&str; 34] = [
     "h6",
     "header",
     "hr",
+    "legend",
     "li",
     "main",
+    "menu",
     "nav",
     "ol",
     "p",
     "pre",
     "section",
+    "summary",
     "table",
     "tbody",
     "tfoot",
@@ -175,13 +181,15 @@ pub fn product_page(html: &str) -> anyhow::Result<Detail> {
                     ensure!(!id.is_empty(), "og:url names no product");
                     product_id = Some(digits(id)?);
                 }
-                if matches!(name, b"script" | b"style") {
+                if matches!(name, b"script" | b"style" | b"noscript") {
                     in_code = true;
                 }
                 if name == b"div" {
                     if in_note > 0 {
                         in_note += 1;
                         if company.is_none() && has_class(&tag, "detailCompany") {
+                            // What is before the company's block ends its line.
+                            separate(&mut text, name);
                             company = Some(in_note);
                         }
                     } else if !found && has_class(&tag, "detailNote") {
@@ -205,7 +213,7 @@ pub fn product_page(html: &str) -> anyhow::Result<Detail> {
             }
             Token::EndTag(tag) => {
                 let name = tag.name.as_slice();
-                if matches!(name, b"script" | b"style") {
+                if matches!(name, b"script" | b"style" | b"noscript") {
                     in_code = false;
                 }
                 if in_note > 0 && company.is_none() {
@@ -213,6 +221,7 @@ pub fn product_page(html: &str) -> anyhow::Result<Detail> {
                 }
                 if name == b"div" && in_note > 0 {
                     if company == Some(in_note) {
+                        separate(&mut text, name);
                         company = None;
                     }
                     in_note -= 1;

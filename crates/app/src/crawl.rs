@@ -7,7 +7,7 @@ use anyhow::Context;
 use vstd::prelude::*;
 
 use crate::db::Db;
-use crate::detail::{DetailOutcome, NextPage, choose_next_page, crawl_detail};
+use crate::detail::{DetailOutcome, NextPage, choose_next_page, crawl_detail, is_a_product_id};
 use crate::shops::amnibus::{self, SITE};
 use crate::shops::client::{DAILY_LIMIT, INTERVAL, ShopClient};
 use crate::shops::{Listing, Target, store};
@@ -642,10 +642,15 @@ pub async fn crawl_next(crawler: &mut Crawler) -> anyhow::Result<()> {
     }
 }
 
-/// One reading of a product's page. The try and its day are recorded before anything is asked of
-/// the shop, and taken back if the page is never asked for. An error means that they couldn't be
-/// recorded, and nothing was fetched.
+/// One reading of a product's page. The try and its day are recorded before the page is asked
+/// for, once the shop can be asked: a worker that is stopped while it waits for its turn has
+/// recorded nothing. They are taken back if the page is not asked for after all. An error means
+/// that the database failed before the page was asked for.
 pub async fn run_detail(crawler: &mut Crawler, product_id: &str) -> anyhow::Result<DetailOutcome> {
+    // An ID that no page can be asked for is a try at once, without waiting for the shop.
+    if is_a_product_id(product_id) && !crawler.client.ready().await? {
+        return Ok(DetailOutcome::FetchFailed);
+    }
     tracing::info!(
         site = SITE,
         product_id,

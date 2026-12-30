@@ -16,8 +16,8 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use rainbowshoes_app::crawl::{Crawler, Shop, crawl_next, run_detail};
 use rainbowshoes_app::db::Db;
-use rainbowshoes_app::detail::{DetailOutcome, NextPage, choose_next_page};
-use rainbowshoes_app::shops::{amnibus, store};
+use rainbowshoes_app::detail::{DetailOutcome, NextPage, choose_next_page, read_waiting};
+use rainbowshoes_app::shops::{Target, amnibus, store};
 use sqlx::PgPool;
 
 /// What the stand-in shop answers, and what it was asked.
@@ -529,4 +529,148 @@ async fn a_text_that_no_offer_waits_for_is_not_a_success(pool: PgPool) {
         DetailOutcome::SaveFailed
     ));
     assert_eq!(record(&pool, "1").await.0.as_deref(), Some("もう読んだ"));
+}
+
+#[test]
+fn each_block_element_ends_its_line() {
+    for (note, text) in [
+        ("前<div class=\"detailCompany\">会社</div>後", "前\n後"),
+        ("<ul><li>一</li><li>二</li></ul>", "一\n二"),
+        (
+            "<details><summary>特典</summary>カード</details>",
+            "特典\nカード",
+        ),
+        ("前<noscript><p>隠す</p></noscript>後", "前後"),
+        ("一</div><div class=\"detailNote\">二つ目", "一"),
+    ] {
+        let detail = amnibus::product_page(&page("1", note)).unwrap();
+        assert_eq!(detail.text, text, "{note}");
+    }
+    let elsewhere = page(
+        "1",
+        "本文<a property=\"og:url\" content=\"/products/detail/2\">x</a>",
+    );
+    assert_eq!(amnibus::product_page(&elsewhere).unwrap().product_id, "1");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_worker_stopped_while_waiting_for_its_turn_has_not_tried(pool: PgPool) {
+    let (world, base) = serve().await;
+    offer(&pool, "1", 0).await;
+    let mut crawler = crawler_with(&pool, &base, Duration::from_secs(30), 1_000);
+    // robots.txt is read, and the page's turn is half a minute away.
+    let waited = tokio::time::timeout(Duration::from_millis(500), run_detail(&mut crawler, "1"));
+    assert!(waited.await.is_err());
+    assert_eq!(asked(&world), ["/robots.txt"]);
+    assert_eq!(record(&pool, "1").await, (None, 0, None));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_stop_that_comes_after_the_try_is_recorded_takes_it_back(pool: PgPool) {
+    let (world, base) = serve().await;
+    offer(&pool, "1", 0).await;
+    set(
+        &pool,
+        "CREATE FUNCTION halt() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN UPDATE crawl_sites SET stopped_at = now(); RETURN NEW; END $$;
+         CREATE TRIGGER halt AFTER INSERT ON crawl_runs
+         FOR EACH ROW EXECUTE FUNCTION halt();",
+    )
+    .await;
+    assert!(matches!(
+        run(&mut crawler(&pool, &base), "1").await,
+        DetailOutcome::FetchFailed
+    ));
+    assert_eq!(asked(&world), ["/robots.txt"]);
+    assert_eq!(record(&pool, "1").await, (None, 0, None));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_end_of_a_try_is_recorded(pool: PgPool) {
+    let (_world, base) = serve().await;
+    offer(&pool, "1", 0).await;
+    run(&mut crawler(&pool, &base), "1").await;
+    let run: (String, Option<String>, bool) =
+        sqlx::query_as("SELECT product_id, outcome, finished_at IS NOT NULL FROM crawl_runs")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(run, ("1".to_owned(), Some("fetch_failed".to_owned()), true));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_records_are_read_for_today_in_japan(pool: PgPool) {
+    set(
+        &pool,
+        "UPDATE crawl_sites SET requests = 1000,
+             day = (now() AT TIME ZONE 'Asia/Tokyo')::date - 1",
+    )
+    .await;
+    let hour = || async {
+        sqlx::query_scalar::<_, i32>(
+            "SELECT EXTRACT(HOUR FROM now() AT TIME ZONE 'Asia/Tokyo')::int",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let before = hour().await;
+    let read = read_waiting(&mut crawler(&pool, "http://127.0.0.1:9"))
+        .await
+        .unwrap();
+    let after = hour().await;
+    // Yesterday's requests don't count today.
+    assert_eq!(read.day.requests, 0);
+    assert!([before, after].contains(&i32::try_from(read.day.hour).unwrap()));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn among_products_saved_together_the_larger_id_is_newer(pool: PgPool) {
+    arrivals_read(&pool).await;
+    for id in ["9", "10", "8"] {
+        offer(&pool, id, 0).await;
+    }
+    set(
+        &pool,
+        "UPDATE offers SET created_at = date_trunc('day', now())",
+    )
+    .await;
+    assert_eq!(chosen(&pool).await.as_deref(), Some("10"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_product_put_back_is_tried_the_same_day(pool: PgPool) {
+    arrivals_read(&pool).await;
+    offer(&pool, "1", 0).await;
+    offer(&pool, "2", 0).await;
+    set(
+        &pool,
+        "UPDATE offers SET detail_tries = 5,
+             detail_tried_on = (now() AT TIME ZONE 'Asia/Tokyo')::date;
+         UPDATE offers SET detail_text = 'x' WHERE site_product_id = '2';",
+    )
+    .await;
+    let db = Db::from_pool(pool.clone());
+    assert_eq!(db.retry_details("amnibus").await.unwrap(), 1);
+    assert_eq!(chosen(&pool).await.as_deref(), Some("1"));
+    assert_eq!(record(&pool, "2").await.1, 5);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_loop_reads_the_work_under_way_first(pool: PgPool) {
+    let (world, base) = serve().await;
+    arrivals_read(&pool).await;
+    set(
+        &pool,
+        "INSERT INTO site_works (site, title_ids, title, next_page, cycle_started_at)
+         VALUES ('amnibus', '7', '星', 1, NULL), ('amnibus', '8', '月', 2, now())",
+    )
+    .await;
+    let mut crawler = crawler(&pool, &base);
+    assert!(matches!(
+        choose_next_page(&mut crawler, 1_000).await,
+        NextPage::Work(Target::Work { page: 2, .. })
+    ));
+    crawl_next(&mut crawler).await.unwrap();
+    assert_eq!(asked(&world), ["/robots.txt", "/products/title/8?page=2"]);
 }

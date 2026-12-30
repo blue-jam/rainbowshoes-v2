@@ -437,12 +437,17 @@ pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextP
 
 } // verus!
 
+/// Whether the shop's ID of a product is digits, as the address of its page takes it.
+pub(crate) fn is_a_product_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// The product's page, fetched and read.
 async fn read_product(
     client: &mut ShopClient,
     product_id: &str,
 ) -> anyhow::Result<amnibus::Detail> {
-    if product_id.is_empty() || !product_id.bytes().all(|b| b.is_ascii_digit()) {
+    if !is_a_product_id(product_id) {
         client.give_up();
         anyhow::bail!("the ID is not made of digits: {product_id:?}");
     }

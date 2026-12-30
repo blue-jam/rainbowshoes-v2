@@ -51,6 +51,22 @@ struct WorkRow {
     next_page: i32,
 }
 
+/// Why a turn can't be taken now, or how long until it can.
+async fn state(pool: &PgPool, site: &str, limit: i32) -> sqlx::Result<StateRow> {
+    sqlx::query_as!(
+        StateRow,
+        r#"SELECT stopped_at IS NOT NULL AS "stopped!",
+                  COALESCE(day = (now() AT TIME ZONE 'Asia/Tokyo')::date AND requests >= $2, false)
+                      AS "spent!",
+                  EXTRACT(EPOCH FROM next_request_at - clock_timestamp())::float8 AS "wait!"
+           FROM crawl_sites WHERE site = $1"#,
+        site,
+        limit,
+    )
+    .fetch_one(pool)
+    .await
+}
+
 /// Takes the turn to send one request, and counts it. The turn is held for `hold`.
 pub async fn claim(pool: &PgPool, site: &str, hold: Duration, limit: i32) -> sqlx::Result<Claim> {
     let taken = sqlx::query!(
@@ -71,18 +87,7 @@ pub async fn claim(pool: &PgPool, site: &str, hold: Duration, limit: i32) -> sql
     if taken.rows_affected() == 1 {
         return Ok(Claim::Go);
     }
-    let state = sqlx::query_as!(
-        StateRow,
-        r#"SELECT stopped_at IS NOT NULL AS "stopped!",
-                  COALESCE(day = (now() AT TIME ZONE 'Asia/Tokyo')::date AND requests >= $2, false)
-                      AS "spent!",
-                  EXTRACT(EPOCH FROM next_request_at - clock_timestamp())::float8 AS "wait!"
-           FROM crawl_sites WHERE site = $1"#,
-        site,
-        limit,
-    )
-    .fetch_one(pool)
-    .await?;
+    let state = state(pool, site, limit).await?;
     Ok(if state.stopped {
         Claim::Stopped
     } else if state.spent {
@@ -265,7 +270,7 @@ pub async fn record_try_end(
         .await?;
     } else {
         sqlx::query!(
-            "UPDATE offers SET detail_tries = detail_tries - 1,
+            "UPDATE offers SET detail_tries = GREATEST(detail_tries - 1, 0),
                                detail_tried_on = $3::text::date
              WHERE site = $1 AND site_product_id = $2",
             site,
@@ -308,6 +313,13 @@ pub async fn retry_details(pool: &PgPool, site: &str) -> sqlx::Result<u64> {
     .execute(pool)
     .await?;
     Ok(done.rows_affected())
+}
+
+/// How long until a request could be sent, taking no turn. `None` when none can be sent: the
+/// crawl is stopped or today's requests are used up.
+pub async fn due_in(pool: &PgPool, site: &str, limit: i32) -> sqlx::Result<Option<Duration>> {
+    let state = state(pool, site, limit).await?;
+    Ok((!state.stopped && !state.spent).then(|| Duration::from_secs_f64(state.wait.max(0.0))))
 }
 
 /// Records that a page is about to be read.

@@ -107,6 +107,27 @@ impl ShopClient {
         self.deferred = false;
     }
 
+    /// Reads robots.txt if it is due and waits, without taking the turn, until a page could be
+    /// asked for, so that what a caller records next is followed by the request at once. `false`
+    /// when nothing can be asked now.
+    pub async fn ready(&mut self) -> anyhow::Result<bool> {
+        if let Err(error) = self.robots().await {
+            tracing::warn!(site = self.site, error = %format!("{error:#}"), "Reading robots.txt failed");
+            return Ok(false);
+        }
+        loop {
+            let due = store::due_in(&self.pool, self.site, self.limit)
+                .await
+                .context("asking when the shop is due failed")?;
+            match due {
+                None => return Ok(false),
+                Some(Duration::ZERO) => return Ok(true),
+                // A turn held for a request under way is given back early.
+                Some(wait) => tokio::time::sleep(wait.min(Duration::from_secs(1))).await,
+            }
+        }
+    }
+
     /// The page at `path`, if robots.txt allows it and the shop gives it.
     pub async fn page(&mut self, path: &str) -> anyhow::Result<String> {
         let robots = self.robots().await;
