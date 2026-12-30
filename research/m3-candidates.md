@@ -80,28 +80,65 @@ Varium のタレント名は空白がないので、姓と名に分かれず、�
 
 ## 仕様の検査の記録
 
-2026-12-30、手元で実行。対象は [candidate.rs](../crates/domain/src/candidate.rs) と [candidates.rs](../crates/app/src/candidates.rs) です。本体はすべて仮置きで、証明していません。
+2026-12-31、手元で実行。対象は [candidate.rs](../crates/domain/src/candidate.rs) と [candidates.rs](../crates/app/src/candidates.rs) です。本体はすべて仮置きで、証明していません。
 
 | 検査 | 結果 |
 | --- | --- |
-| domain の `cargo verus verify --tests` | 102件、エラー0 |
-| app の `cargo verus verify --lib --profile test` | 33件、エラー0 |
-| `pdd-kit tool verus trust` | 両方 justified。誤答版18件はすべて弾かれた |
-| `cargo clippy --all-targets -D warnings`、`cargo fmt --check` | 成功 |
-| 仕様の変異テスト(`candidate.rs`) | 30件中18件を検出、残り10件、判定の対象外2件 |
+| domain の `cargo verus verify --tests` | 139件、エラー0 |
+| app の `cargo verus verify --lib --profile test` | 72件、エラー0 |
+| `pdd-kit tool verus trust` | 両方 justified。2つのファイルの誤答版70件(domain 48件、app 22件)はすべて弾かれた |
+| `cargo clippy --all-targets -- -D warnings`、`cargo fmt --check` | 成功 |
+| 仕様の変異テスト(`candidate.rs`、全226か所) | 192件を検出、残り14件(すべて意味が同じ)、判定の対象外20件 |
+| 仕様の変異テスト(`candidates.rs`、全100か所) | 73件を検出、残り0件、判定の対象外27件 |
+| `pdd-kit tool verus spec-quality` | PASS。279件中265件を検出、残り14件は別のエージェントが同値と確認 |
 
-残った10件のうち、根拠の順番の1件は、後で足した例で落ちることを手で確かめました。全体のかけ直しと `spec-quality` はしていません。ほかの9件は次のとおりです。
+変異テストは、`--max` を付けないと30か所で止まります。今回は `--max 1000` で全か所にかけました。`spec-quality` には、`--input` を付けた報告が要ります。
 
-| 内容 | 件数 |
+### 残った変異の分け方
+
+例を足す前は、誤答版を省いた軽い検査で、`candidate.rs` に77件、`candidates.rs` に4件残りました。
+
+| 分類 | 件数 | 扱い |
+| --- | --- | --- |
+| 例が足りない | `candidate.rs` 63件、`candidates.rs` 4件 | spec 関数に具体的な値を渡し、成り立つ例と成り立たない例を足した。すべて検出 |
+| 意味が同じ | `candidate.rs` 14件 | 下の表 |
+| 今は落とせない | 0件 | 前回ここに入れた前提条件の変異も、spec 関数を直接確かめる例で検出した |
+
+意味が同じ14件は、元の仕様と同値であることを Verus で証明しました。作者と別のエージェントも、自分で書いた証明で14件とも同値と判定しました。
+
+| 変異 | 件数 | 理由 |
+| --- | --- | --- |
+| 重複を調べる3つの条件(`no_pair_is_listed_twice`、`no_two_stored_rows_share_a_pair`、`nothing_is_changed_twice`)で、`i` か `j` の範囲から0を外す | 12 | 条件が左右対称なので、入れ替えた組が残る |
+| 団体の順位を4から5にする、種類の重みを2から3にする | 2 | 強さは大小の比較にしか使わず、順番が変わらない |
+
+### 変異ツールが判定できない箇所
+
+対象外の47件は、Rust や Verus の文法か型の誤りになる変異です。このうち `&&&` を `||&` に変える変異は、必ず文法の誤りになります。そこで、`&&&` の条件を1つずつ `true` に置き換えて、手で確かめました。
+
+| 時点 | 結果 |
 | --- | --- |
-| 左右対称な条件の範囲を変えただけで、意味が同じ | 3 |
-| ほかの条項があるので、意味が同じ | 1 |
-| 仕様を強める変異(成り立つ例はそのまま通る。矛盾は誤答版が受かることで分かる) | 3 |
-| 前提条件の変異(本体を証明するまで、落とす方法がない) | 2 |
+| 例を足す前 | 26個のうち11個が、どの例でも検出されなかった。`candidates_follow_the_rules` の4個、`changes_follow_the_candidate_rules` の5個、`what_is_saved_follows_the_candidate_rules` の2個 |
+| 足した後 | 26個すべてを検出 |
 
-例の呼び出しと答えは、仕様の下書きを読んでいない別のエージェントが書きました。証明の手がかり(`proof` ブロック)は作者が足しました。
+足した例は、9つの規則を1つだけ破った保存を並べ、どれも `Committed` に合わないことを確かめます。
 
-レビューは、作者と同じモデル(Claude Sonnet 5.6)の別のエージェントを毎回新しく起動しました。
+### 例を書く中で分かったこと
+
+契約は変えていません。
+
+| 内容 | 影響 |
+| --- | --- |
+| `every_stale_row_is_deleted` は、説明では「削除する」だが、式は「行に触る変更がある」。別の人の候補による更新でも成り立つ | その更新は `each_change_fits_the_rows` が拒む。全体の約束は変わらない。例 `spot_an_update_of_another_characters_row_is_not_saved` で固定した |
+| 1回の実行で保存をやり直すと、合う戻り値がない | 実装は、保存を1回だけ試す |
+| 作品がない商品で `work_names` と `members` が空になることは、`the_material_is_well_formed` に入っていない | `work_names` は、作品がなければ規則が読まない。`members` は、団体の一致を数えないので使わない |
+
+例の呼び出しと答えは、計画書と research を読んでいない別のエージェント(作者と同じモデル)が書きました。2026-12-30 の例の手がかり(`proof` ブロック)は作者が足しました。2026-12-31 の例(作者と例の書き手は Claude Opus 5.6)は、手がかりも書き手のままです。
+
+### レビュー
+
+2026-12-31 は、契約と spec 関数を変えていないので、仕様のレビューをやり直していません。
+
+2026-12-30 のレビューは、作者と同じモデル(Claude Sonnet 5.6)の別のエージェントを毎回新しく起動しました。
 
 | 回 | 結果 | 主な指摘 |
 | --- | --- | --- |

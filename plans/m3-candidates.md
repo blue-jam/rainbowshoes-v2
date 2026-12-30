@@ -1,4 +1,4 @@
-Status: draft
+Status: ready to prove
 
 # M3-1: 候補生成
 
@@ -25,7 +25,7 @@ flowchart LR
 
 **取りこぼしを減らすことを優先します。** 当たりかどうかは、後の文章モデルと人が決めます。候補は、この段階では画面にも通知にも使いません。手元では `worker generate-candidates` で1回実行します。
 
-**今の状態:** 契約とテスト例を書き、関数の本体は空です。Verus はテスト例を契約に対して確かめました。本体は証明していません。
+**今の状態:** 契約とテスト例を書き、関数の本体は空です。Verus はテスト例を契約に対して確かめました。仕様を壊すテストも通りました([記録](../research/m3-candidates.md#仕様の検査の記録))。本体は証明していません。証明は、利用者の指示を待って始めます。
 
 **作品の扱い**
 
@@ -418,6 +418,215 @@ Scenario: 作品名の中の名前は候補にしない
 </details>
 
 <details>
+<summary>Scenario: 始まりが終わりより後でない位置は正しい</summary>
+
+```gherkin
+@test @proved @spot_spans_in_order_hold
+Scenario: 始まりが終わりより後でない位置は正しい
+  Given 普通の位置、長さ0の位置、空の一覧
+  When  規則に当てはめる
+  Then  どれも正しい並びと認める
+```
+
+</details>
+
+<details>
+<summary>Scenario: 終わりが始まりより前の位置は正しくない</summary>
+
+```gherkin
+@test @proved @spot_a_reversed_span_is_out_of_order
+Scenario: 終わりが始まりより前の位置は正しくない
+  Given 一致か作品名の、最初か最後の1つだけが逆の一覧
+  When  規則に当てはめる
+  Then  どれも正しい並びと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 逆の作品名を認めない</summary>
+
+```gherkin
+@test @refuted @refute_a_reversed_work_name_is_in_order
+Scenario: 逆の作品名を認めない
+  Given 最後の作品名の位置が逆の一覧
+  When  「正しい並び」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 長さ0の位置を拒まない</summary>
+
+```gherkin
+@test @refuted @refute_a_zero_length_span_is_out_of_order
+Scenario: 長さ0の位置を拒まない
+  Given 長さ0の位置を含む一覧
+  When  「正しくない並び」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: より長い名前に含まれる一致を見つける</summary>
+
+```gherkin
+@test @proved @spot_inside_a_longer_name_holds
+Scenario: より長い名前に含まれる一致を見つける
+  Given 一覧の最初か最後にある長い名前と、始まりか終わりが同じ長い名前
+  When  規則に当てはめる
+  Then  どれも含まれると判定する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 含まれない一致を、含まれるとしない</summary>
+
+```gherkin
+@test @proved @spot_not_inside_a_longer_name
+Scenario: 含まれない一致を、含まれるとしない
+  Given 自分自身、同じ長さ、別の文章、別の行、一部だけの重なり、短い名前、空の一覧
+  When  規則に当てはめる
+  Then  どれも含まれないと判定する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 区切りの決まりに合う長い名前だけが、短い一致を含む</summary>
+
+```gherkin
+@test @proved @spot_only_a_longer_word_contains
+Scenario: 区切りの決まりに合う長い名前だけが、短い一致を含む
+  Given 区切りにない英字か3文字の名前と、区切りにある名前か4文字の名前
+  When  規則に当てはめる
+  Then  後の2つだけが含むと判定する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 一部だけの重なりは含むとしない</summary>
+
+```gherkin
+@test @refuted @refute_a_partial_overlap_contains
+Scenario: 一部だけの重なりは含むとしない
+  Given 一致の途中で終わる名前
+  When  「含む」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 最後の長い名前を見落とさない</summary>
+
+```gherkin
+@test @refuted @refute_the_last_longer_name_contains_nothing
+Scenario: 最後の長い名前を見落とさない
+  Given 一覧の最後に長い名前
+  When  「含まれない」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 数える一致がある候補は正しい</summary>
+
+```gherkin
+@test @proved @spot_candidates_with_usable_hits_hold
+Scenario: 数える一致がある候補は正しい
+  Given 自分の名前の一致があるキャラクターと団体、団体名の一致があるメンバー、候補0件
+  When  規則に当てはめる
+  Then  どれも正しいと認める
+```
+
+</details>
+
+<details>
+<summary>Scenario: 数える一致がない候補は正しくない</summary>
+
+```gherkin
+@test @proved @spot_a_candidate_without_a_usable_hit_fails
+Scenario: 数える一致がない候補は正しくない
+  Given 一覧の終わりの次を指す候補、数えない一致、別の人の一致、団体とキャラクターの取り違え、別の団体のメンバー
+  When  規則に当てはめる
+  Then  どれも正しいと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 作品の有無で、数える一致が変わる</summary>
+
+```gherkin
+@test @proved @spot_the_work_decides_which_hits_count
+Scenario: 作品の有無で、数える一致が変わる
+  Given 作品名の一部、別名、2文字のフルネーム、長い名前の中の名前
+  When  規則に当てはめる
+  Then  作品名の一部は作品がないときだけ、別名と2文字の名前は作品があるときだけ数える
+  And   長い名前の中の名前はいつも数えない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 一覧の終わりの次は根拠にならない</summary>
+
+```gherkin
+@test @refuted @refute_a_hit_past_the_end_is_usable
+Scenario: 一覧の終わりの次は根拠にならない
+  Given 最後の一致の次の番号を指す候補
+  When  「正しい候補」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: キャラクターの名前は団体の根拠にならない</summary>
+
+```gherkin
+@test @refuted @refute_a_group_takes_a_characters_hit
+Scenario: キャラクターの名前は団体の根拠にならない
+  Given 同じ ID のキャラクターの一致を指す団体の候補
+  When  「正しい候補」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 数えない一致の候補を保存したら、成功ではない</summary>
+
+```gherkin
+@test @proved @spot_a_candidate_without_a_usable_hit_is_not_saved
+Scenario: 数えない一致の候補を保存したら、成功ではない
+  Given 区切りにない2文字の一致を根拠にした候補をコミットした記録で、ほかの決まりには合うもの
+  When  規則に当てはめる
+  Then  保存した内容は決まりに合わず、Committed は合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 数えない一致の候補は保存できない</summary>
+
+```gherkin
+@test @refuted @refute_unusable_hit_makes_a_candidate
+Scenario: 数えない一致の候補は保存できない
+  Given 区切りにない2文字の一致を根拠にした候補
+  When  「保存した内容は決まりに合う」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
 <summary>Scenario: 作品がある商品は、範囲の外の名前を探さない</summary>
 
 ```gherkin
@@ -706,6 +915,136 @@ Scenario: 外れた一致は他を消さない
 </details>
 
 <details>
+<summary>Scenario: 一覧にある組を見つける</summary>
+
+```gherkin
+@test @proved @spot_a_listed_pair_is_found
+Scenario: 一覧にある組を見つける
+  Given 最初、途中、最後にある組
+  When  規則に当てはめる
+  Then  どれも一覧にあると判定する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 一覧にない組を、あるとしない</summary>
+
+```gherkin
+@test @proved @spot_an_unlisted_pair_is_not_found
+Scenario: 一覧にない組を、あるとしない
+  Given 種別だけが違う組、ID だけが違う組、空の一覧
+  When  規則に当てはめる
+  Then  どれも一覧にないと判定する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 団体をキャラクターとして数えない</summary>
+
+```gherkin
+@test @refuted @refute_a_group_is_listed_as_a_character
+Scenario: 団体をキャラクターとして数えない
+  Given 団体だけの一覧
+  When  「同じ ID のキャラクターがある」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 最後の候補を見落とさない</summary>
+
+```gherkin
+@test @refuted @refute_the_last_candidate_is_not_listed
+Scenario: 最後の候補を見落とさない
+  Given 最後に目当ての組がある一覧
+  When  「その組がない」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 数える一致の指すものがそろえば正しい</summary>
+
+```gherkin
+@test @proved @spot_every_usable_hit_is_answered
+Scenario: 数える一致の指すものがそろえば正しい
+  Given キャラクター、団体、メンバーがそろった候補の順番違い、数えない一致だけの場合、余分な候補がある場合
+  When  規則に当てはめる
+  Then  どれも漏れがないと認める
+```
+
+</details>
+
+<details>
+<summary>Scenario: 数える一致の指すものが欠ければ漏れ</summary>
+
+```gherkin
+@test @proved @spot_an_unanswered_usable_hit_fails
+Scenario: 数える一致の指すものが欠ければ漏れ
+  Given 最初か最後の一致の人、団体、メンバーのどれかが欠けた候補と、種別を取り違えた候補
+  When  規則に当てはめる
+  Then  どれも漏れがないと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: メンバーを落とさない</summary>
+
+```gherkin
+@test @refuted @refute_a_member_may_be_left_out
+Scenario: メンバーを落とさない
+  Given 団体の一致と、メンバーが欠けた候補
+  When  「漏れがない」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 数えない一致に候補は要らない</summary>
+
+```gherkin
+@test @refuted @refute_an_unusable_hit_needs_a_candidate
+Scenario: 数えない一致に候補は要らない
+  Given 数えない一致だけと、候補0件
+  When  「漏れがある」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 候補が欠けた保存は、成功ではない</summary>
+
+```gherkin
+@test @proved @spot_a_usable_hit_without_a_candidate_is_not_saved
+Scenario: 候補が欠けた保存は、成功ではない
+  Given 2人の一致のうち1人だけを候補にしてコミットした記録で、ほかの決まりには合うもの
+  When  規則に当てはめる
+  Then  保存した内容は決まりに合わず、Committed は合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 見つけた人を保存から落とさない</summary>
+
+```gherkin
+@test @refuted @refute_found_name_may_be_left_out
+Scenario: 見つけた人を保存から落とさない
+  Given 2人の一致のうち1人だけの候補
+  When  「保存した内容は決まりに合う」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
 <summary>Scenario: かなの隣の英字の名前を拾う</summary>
 
 ```gherkin
@@ -948,6 +1287,162 @@ Scenario: 商品名の別名を根拠にしない
 
 </details>
 
+<details>
+<summary>Scenario: 種類の強さの順は、場所より先に効く</summary>
+
+```gherkin
+@test @proved @spot_kinds_are_ordered_by_strength
+Scenario: 種類の強さの順は、場所より先に効く
+  Given 隣り合う種類の組を、同じ文章と、強い方が本文で弱い方が商品名の場合
+  When  規則に当てはめる
+  Then  フルネーム、別名、名、姓、団体の順に強い
+```
+
+</details>
+
+<details>
+<summary>Scenario: どの種類でも、商品名が本文より強い</summary>
+
+```gherkin
+@test @proved @spot_the_product_name_is_stronger_than_the_detail
+Scenario: どの種類でも、商品名が本文より強い
+  Given 5つの種類それぞれの、商品名と本文の一致
+  When  規則に当てはめる
+  Then  どれも商品名の方が強い
+```
+
+</details>
+
+<details>
+<summary>Scenario: 強さは種類と文章だけで決まる</summary>
+
+```gherkin
+@test @proved @spot_only_kind_and_text_make_strength
+Scenario: 強さは種類と文章だけで決まる
+  Given 同じ種類、同じ文章で、人、位置、長さ、区切りが違う2件
+  When  規則に当てはめる
+  Then  強さは同じ
+```
+
+</details>
+
+<details>
+<summary>Scenario: 商品名の姓は、本文の名に並ばない</summary>
+
+```gherkin
+@test @refuted @refute_a_family_name_is_as_strong_as_a_given_name
+Scenario: 商品名の姓は、本文の名に並ばない
+  Given 商品名の姓と、本文の名
+  When  「姓が名と同じかそれより強い」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 長さは強さに関係ない</summary>
+
+```gherkin
+@test @refuted @refute_a_longer_hit_is_stronger
+Scenario: 長さは強さに関係ない
+  Given 同じ種類で長さが違う2件
+  When  「長い方が強い」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 最も強い一致を根拠にした候補は正しい</summary>
+
+```gherkin
+@test @proved @spot_the_strongest_evidence_holds
+Scenario: 最も強い一致を根拠にした候補は正しい
+  Given 組ごとに最も強い一致を指す候補と、同じ強さの2件のどちらかを指す候補
+  When  規則に当てはめる
+  Then  どれも正しいと認める
+```
+
+</details>
+
+<details>
+<summary>Scenario: 弱い一致を根拠にした候補は正しくない</summary>
+
+```gherkin
+@test @proved @spot_weaker_evidence_fails
+Scenario: 弱い一致を根拠にした候補は正しくない
+  Given 弱い種類か、同じ種類で本文の一致を指す、最初か最後の候補
+  When  規則に当てはめる
+  Then  どれも正しいと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 別の組の一致とは比べない</summary>
+
+```gherkin
+@test @proved @spot_only_hits_of_the_same_pair_compete
+Scenario: 別の組の一致とは比べない
+  Given 同じ ID の団体とキャラクター、別のキャラクター、数えない強い一致
+  When  規則に当てはめる
+  Then  どれも候補の根拠に影響しない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 商品名の一致があれば、本文では足りない</summary>
+
+```gherkin
+@test @refuted @refute_the_detail_is_good_enough_evidence
+Scenario: 商品名の一致があれば、本文では足りない
+  Given 本文の一致を指す候補と、商品名の同じ種類の一致
+  When  「最も強い根拠」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 同じ強さの2件目を拒まない</summary>
+
+```gherkin
+@test @refuted @refute_equally_strong_evidence_is_refused
+Scenario: 同じ強さの2件目を拒まない
+  Given 同じ強さの2件の、2件目を指す候補
+  When  「正しくない根拠」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 弱い根拠の保存は、成功ではない</summary>
+
+```gherkin
+@test @proved @spot_evidence_that_is_not_the_strongest_is_not_saved
+Scenario: 弱い根拠の保存は、成功ではない
+  Given フルネームの一致があるのに姓を根拠にしてコミットした記録で、ほかの決まりには合うもの
+  When  規則に当てはめる
+  Then  保存した内容は決まりに合わず、Committed は合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 弱い根拠は保存できない</summary>
+
+```gherkin
+@test @refuted @refute_weaker_evidence_is_chosen
+Scenario: 弱い根拠は保存できない
+  Given フルネームの一致があるのに姓を根拠にした候補
+  When  「保存した内容は決まりに合う」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
 </details>
 
 <details>
@@ -1039,6 +1534,84 @@ Scenario: 判定した行は、また見つかっても書かない
 Scenario: 判定した行を触らない
   Given 同じ行と候補
   When  変更が1件以上あると主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 判定した行に触らない変更は正しい</summary>
+
+```gherkin
+@test @proved @spot_changes_beside_judged_rows_hold
+Scenario: 判定した行に触らない変更は正しい
+  Given 未判定の行の更新と削除、番号が判定した行と同じ追加、変更0件
+  When  規則に当てはめる
+  Then  どれも正しいと認める
+```
+
+</details>
+
+<details>
+<summary>Scenario: 判定した行に触る変更は正しくない</summary>
+
+```gherkin
+@test @proved @spot_a_change_of_a_judged_row_fails
+Scenario: 判定した行に触る変更は正しくない
+  Given 最初か最後の判定した行の更新と削除、行の終わりの次を指す変更
+  When  規則に当てはめる
+  Then  どれも正しいと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 判定した行を消さない</summary>
+
+```gherkin
+@test @refuted @refute_a_judged_row_may_be_deleted
+Scenario: 判定した行を消さない
+  Given 最後の判定した行の削除
+  When  「正しい変更」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 追加は行に触らない</summary>
+
+```gherkin
+@test @refuted @refute_an_insert_changes_a_judged_row
+Scenario: 追加は行に触らない
+  Given 番号が判定した行と同じ追加
+  When  「判定した行に触る」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 判定した行を更新した保存は、成功ではない</summary>
+
+```gherkin
+@test @proved @spot_a_change_to_a_judged_row_is_not_saved
+Scenario: 判定した行を更新した保存は、成功ではない
+  Given 判定した行を更新してコミットした記録で、ほかの決まりには合うもの
+  When  規則に当てはめる
+  Then  保存した内容は決まりに合わず、Committed は合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 判定した行の更新は保存できない</summary>
+
+```gherkin
+@test @refuted @refute_judged_row_is_updated
+Scenario: 判定した行の更新は保存できない
+  Given 判定した行の更新
+  When  「保存した内容は決まりに合う」と主張する
   Then  Verus は主張を拒否する
 ```
 
@@ -1306,6 +1879,513 @@ Scenario: 見つからない未判定の行は消す
 Scenario: 同じ ID の団体で、キャラクターの行を更新しない
   Given 同じ行と候補
   When  変更が1件だけあると主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 違う候補は同じ組ではない</summary>
+
+```gherkin
+@test @proved @spot_different_candidates_share_no_pair
+Scenario: 違う候補は同じ組ではない
+  Given 種別だけ、または ID だけが違う候補、0件、1件
+  When  規則に当てはめる
+  Then  どれも重複がないと認める
+```
+
+</details>
+
+<details>
+<summary>Scenario: 同じ組の候補が2件あれば重複</summary>
+
+```gherkin
+@test @proved @spot_a_repeated_candidate_pair_fails
+Scenario: 同じ組の候補が2件あれば重複
+  Given 隣どうし、または最初と最後が同じ組で、根拠が違う場合も含む候補
+  When  規則に当てはめる
+  Then  どれも重複がないと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 根拠が違っても、同じ組は2件にしない</summary>
+
+```gherkin
+@test @refuted @refute_a_candidate_pair_may_repeat
+Scenario: 根拠が違っても、同じ組は2件にしない
+  Given 根拠だけが違う同じ組の2件
+  When  「重複がない」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 同じ ID の団体とキャラクターは重複ではない</summary>
+
+```gherkin
+@test @refuted @refute_a_group_candidate_repeats_a_character
+Scenario: 同じ ID の団体とキャラクターは重複ではない
+  Given 同じ ID の団体とキャラクターの候補
+  When  「重複がある」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 違う行は同じ組ではない</summary>
+
+```gherkin
+@test @proved @spot_different_stored_rows_share_no_pair
+Scenario: 違う行は同じ組ではない
+  Given 種別だけ、または ID だけが違う行、0件、1件
+  When  規則に当てはめる
+  Then  どれも重複がないと認める
+```
+
+</details>
+
+<details>
+<summary>Scenario: 同じ組の行が2件あれば重複</summary>
+
+```gherkin
+@test @proved @spot_a_repeated_row_pair_fails
+Scenario: 同じ組の行が2件あれば重複
+  Given 隣どうし、または最初と最後が同じ組で、判定が違う場合も含む行
+  When  規則に当てはめる
+  Then  どれも重複がないと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 判定が違っても、同じ組の行は2件にしない</summary>
+
+```gherkin
+@test @refuted @refute_a_row_pair_may_repeat
+Scenario: 判定が違っても、同じ組の行は2件にしない
+  Given 判定だけが違う同じ組の2行
+  When  「重複がない」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 同じ ID の団体の行とキャラクターの行は重複ではない</summary>
+
+```gherkin
+@test @refuted @refute_a_group_row_repeats_a_character
+Scenario: 同じ ID の団体の行とキャラクターの行は重複ではない
+  Given 同じ ID の団体とキャラクターの行
+  When  「重複がある」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 行と候補に合う変更は正しい</summary>
+
+```gherkin
+@test @proved @spot_fitting_changes_hold
+Scenario: 行と候補に合う変更は正しい
+  Given 新しい組の追加、保存済みの組の更新、見つからない組の削除を、まとめて、または順番を変えて
+  When  規則に当てはめる
+  Then  どれも合うと認める
+```
+
+</details>
+
+<details>
+<summary>Scenario: 保存済みの組の追加は合わない</summary>
+
+```gherkin
+@test @proved @spot_an_insert_of_a_saved_pair_does_not_fit
+Scenario: 保存済みの組の追加は合わない
+  Given 最初か最後の行と同じ組の追加と、候補の終わりの次を指す追加
+  When  規則に当てはめる
+  Then  どれも合うと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 違う組への更新は合わない</summary>
+
+```gherkin
+@test @proved @spot_an_update_across_pairs_does_not_fit
+Scenario: 違う組への更新は合わない
+  Given ID だけ、または種別だけが違う候補からの更新と、終わりの次の行か候補を指す更新
+  When  規則に当てはめる
+  Then  どれも合うと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 見つかった組の削除は合わない</summary>
+
+```gherkin
+@test @proved @spot_a_delete_of_a_found_pair_does_not_fit
+Scenario: 見つかった組の削除は合わない
+  Given 最初か最後の候補と同じ組の行の削除と、終わりの次の行の削除
+  When  規則に当てはめる
+  Then  どれも合うと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 団体の候補でキャラクターの行を更新しない</summary>
+
+```gherkin
+@test @refuted @refute_a_group_candidate_fits_a_character_row
+Scenario: 団体の候補でキャラクターの行を更新しない
+  Given 同じ ID の団体の候補から、キャラクターの行への更新
+  When  「合う変更」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 追加、更新、削除がそろった変更を拒まない</summary>
+
+```gherkin
+@test @refuted @refute_a_mixed_plan_does_not_fit
+Scenario: 追加、更新、削除がそろった変更を拒まない
+  Given 正しい組の追加、更新、削除
+  When  「合わない変更」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: ない行を消さない</summary>
+
+```gherkin
+@test @refuted @refute_a_row_past_the_end_may_be_deleted
+Scenario: ない行を消さない
+  Given 行の終わりの次を指す削除
+  When  「合う変更」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: すべての候補を書く変更は正しい</summary>
+
+```gherkin
+@test @proved @spot_saved_candidates_hold
+Scenario: すべての候補を書く変更は正しい
+  Given 順番の違う更新と追加、最初か最後に判定した行がある候補、候補0件
+  When  規則に当てはめる
+  Then  どれも漏れがないと認める
+```
+
+</details>
+
+<details>
+<summary>Scenario: 書かれない候補があれば漏れ</summary>
+
+```gherkin
+@test @proved @spot_an_unsaved_candidate_fails
+Scenario: 書かれない候補があれば漏れ
+  Given 最初か最後の候補の書き込みがない変更と、削除や別の番号で代えた変更
+  When  規則に当てはめる
+  Then  どれも漏れがないと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 別の組の判定した行は、書かない理由にならない</summary>
+
+```gherkin
+@test @proved @spot_another_pairs_judged_row_excuses_nothing
+Scenario: 別の組の判定した行は、書かない理由にならない
+  Given 種別だけ、または ID だけが違う判定した行と、書かれない候補
+  When  規則に当てはめる
+  Then  漏れがないと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 未判定の行の候補は書く</summary>
+
+```gherkin
+@test @refuted @refute_an_unjudged_row_needs_no_write
+Scenario: 未判定の行の候補は書く
+  Given 未判定の行と同じ組の候補、変更0件
+  When  「書き込みの漏れがない」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 判定した行の候補は書かなくてよい</summary>
+
+```gherkin
+@test @refuted @refute_a_judged_candidate_must_be_written
+Scenario: 判定した行の候補は書かなくてよい
+  Given 判定した行と同じ組の候補、変更0件
+  When  「書き込みの漏れがある」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 見つからない未判定の行をすべて消す変更は正しい</summary>
+
+```gherkin
+@test @proved @spot_deleted_stale_rows_hold
+Scenario: 見つからない未判定の行をすべて消す変更は正しい
+  Given 順番の違う削除、判定した行、最初か最後の候補で見つかった行
+  When  規則に当てはめる
+  Then  どれも消し残しがないと認める
+```
+
+</details>
+
+<details>
+<summary>Scenario: 消し残しがあれば正しくない</summary>
+
+```gherkin
+@test @proved @spot_a_stale_row_left_behind_fails
+Scenario: 消し残しがあれば正しくない
+  Given 最初か最後の古い行の削除がない変更と、追加や別の行の削除で代えた変更
+  When  規則に当てはめる
+  Then  どれも消し残しがないと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 別の組の候補は、行を残す理由にならない</summary>
+
+```gherkin
+@test @proved @spot_another_pairs_candidate_keeps_no_row
+Scenario: 別の組の候補は、行を残す理由にならない
+  Given 種別だけ、または ID だけが違う候補と、消されない行
+  When  規則に当てはめる
+  Then  消し残しがないと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 最後の古い行を見落とさない</summary>
+
+```gherkin
+@test @refuted @refute_the_last_stale_row_may_stay
+Scenario: 最後の古い行を見落とさない
+  Given 最後の古い行の削除がない変更
+  When  「消し残しがない」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 判定した行は、見つからなくても残す</summary>
+
+```gherkin
+@test @refuted @refute_a_judged_stale_row_must_go
+Scenario: 判定した行は、見つからなくても残す
+  Given 見つからない判定した行、変更0件
+  When  「消し残しがある」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 別々の行と候補の変更は重ならない</summary>
+
+```gherkin
+@test @proved @spot_separate_changes_hold
+Scenario: 別々の行と候補の変更は重ならない
+  Given 追加、更新、削除が1件ずつ、番号が同じ行と候補、変更0件か1件
+  When  規則に当てはめる
+  Then  どれも重なりがないと認める
+```
+
+</details>
+
+<details>
+<summary>Scenario: 1つの行を2回変えない</summary>
+
+```gherkin
+@test @proved @spot_a_row_in_two_changes_fails
+Scenario: 1つの行を2回変えない
+  Given 1つの行の、削除2回、更新2回、更新と削除
+  When  規則に当てはめる
+  Then  どれも重なりがないと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 1つの候補を2回書かない</summary>
+
+```gherkin
+@test @proved @spot_a_candidate_in_two_changes_fails
+Scenario: 1つの候補を2回書かない
+  Given 1つの候補の、追加2回、更新2回、追加と更新
+  When  規則に当てはめる
+  Then  どれも重なりがないと認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 更新した行を消さない</summary>
+
+```gherkin
+@test @refuted @refute_a_row_may_change_twice
+Scenario: 更新した行を消さない
+  Given 同じ行の更新と削除
+  When  「重なりがない」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 追加した候補で更新しない</summary>
+
+```gherkin
+@test @refuted @refute_a_candidate_may_be_written_twice
+Scenario: 追加した候補で更新しない
+  Given 同じ候補からの追加と更新
+  When  「重なりがない」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 2つの追加は重ならない</summary>
+
+```gherkin
+@test @refuted @refute_two_inserts_change_one_row
+Scenario: 2つの追加は重ならない
+  Given 別々の候補の追加2件
+  When  「重なりがある」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 同じ人の候補が2件ある保存は、成功ではない</summary>
+
+```gherkin
+@test @proved @spot_a_candidate_listed_twice_is_not_saved
+Scenario: 同じ人の候補が2件ある保存は、成功ではない
+  Given 同じ人の候補2件をそれぞれ追加してコミットした記録で、ほかの決まりには合うもの
+  When  規則に当てはめる
+  Then  保存した内容は決まりに合わず、Committed は合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 保存済みの人を追加した保存は、成功ではない</summary>
+
+```gherkin
+@test @proved @spot_an_insert_of_a_saved_pair_is_not_saved
+Scenario: 保存済みの人を追加した保存は、成功ではない
+  Given 未判定の行がある人を追加してコミットした記録で、ほかの決まりには合うもの
+  When  規則に当てはめる
+  Then  保存した内容は決まりに合わず、Committed は合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 別の人の行を上書きした保存は、成功ではない</summary>
+
+```gherkin
+@test @proved @spot_an_update_of_another_characters_row_is_not_saved
+Scenario: 別の人の行を上書きした保存は、成功ではない
+  Given 見つからなくなった人の行を、別の人の候補で更新してコミットした記録で、ほかの決まりには合うもの
+  When  規則に当てはめる
+  Then  保存した内容は決まりに合わず、Committed は合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 候補を書かない保存は、成功ではない</summary>
+
+```gherkin
+@test @proved @spot_a_candidate_that_is_not_written_is_not_saved
+Scenario: 候補を書かない保存は、成功ではない
+  Given 行がない人の候補があるのに、変更0件でコミットした記録で、ほかの決まりには合うもの
+  When  規則に当てはめる
+  Then  保存した内容は決まりに合わず、Committed は合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 古い行を残した保存は、成功ではない</summary>
+
+```gherkin
+@test @proved @spot_a_stale_row_that_stays_is_not_saved
+Scenario: 古い行を残した保存は、成功ではない
+  Given 見つからなくなった未判定の行を消さずにコミットした記録で、ほかの決まりには合うもの
+  When  規則に当てはめる
+  Then  保存した内容は決まりに合わず、Committed は合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 古い行を残した保存を認めない</summary>
+
+```gherkin
+@test @refuted @refute_stale_row_stays
+Scenario: 古い行を残した保存を認めない
+  Given 見つからなくなった未判定の行を消さない変更
+  When  「保存した内容は決まりに合う」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 同じ候補を2回追加した保存は、成功ではない</summary>
+
+```gherkin
+@test @proved @spot_a_candidate_inserted_twice_is_not_saved
+Scenario: 同じ候補を2回追加した保存は、成功ではない
+  Given 同じ候補を2回追加してコミットした記録で、ほかの決まりには合うもの
+  When  規則に当てはめる
+  Then  保存した内容は決まりに合わず、Committed は合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 同じ候補の2回の追加は保存できない</summary>
+
+```gherkin
+@test @refuted @refute_candidate_is_inserted_twice
+Scenario: 同じ候補の2回の追加は保存できない
+  Given 同じ候補の追加2件
+  When  「保存した内容は決まりに合う」と主張する
   Then  Verus は主張を拒否する
 ```
 
@@ -1603,12 +2683,403 @@ pub open spec fn the_candidate_save_was_recorded(
 <summary>Scenario: 結果は、実行した読み込みと保存に合う</summary>
 
 ```gherkin
-@test @planned @spot_the_outcome_matches_the_steps
+@test @proved @spot_the_outcome_matches_the_steps
 Scenario: 結果は、実行した読み込みと保存に合う
-  Given 読み込みに失敗した記録
+  Given 読み込みに失敗した記録、保存に失敗した記録、コミットできた記録
   When  戻り値の条件を調べる
-  Then  LoadFailed は合う
-  And   Committed は合わない
+  Then  順に LoadFailed、SaveFailed、Committed だけが合う
+  And   ほかの2つの戻り値は、どの記録にも合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: コミットできなければ成功ではない</summary>
+
+```gherkin
+@test @refuted @refute_failed_candidate_commit_is_a_success
+Scenario: コミットできなければ成功ではない
+  Given 保存に失敗した記録
+  When  Committed が合うと主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: コミットできたら保存の失敗ではない</summary>
+
+```gherkin
+@test @refuted @refute_commit_is_a_failed_save
+Scenario: コミットできたら保存の失敗ではない
+  Given コミットできた記録
+  When  SaveFailed が合うと主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 読み込みに失敗したら成功ではない</summary>
+
+```gherkin
+@test @refuted @refute_failed_load_is_a_success
+Scenario: 読み込みに失敗したら成功ではない
+  Given 読み込みに失敗した記録
+  When  Committed が合うと主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: コミットできたら読み込みの失敗ではない</summary>
+
+```gherkin
+@test @refuted @refute_commit_is_a_failed_load
+Scenario: コミットできたら読み込みの失敗ではない
+  Given コミットできた記録
+  When  LoadFailed が合うと主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 0件でも、コミットできたときだけ成功</summary>
+
+```gherkin
+@test @proved @spot_finding_nothing_is_a_success_only_when_committed
+Scenario: 0件でも、コミットできたときだけ成功
+  Given 一致が0件で、コミットできた記録、コミットできない記録、保存していない記録
+  When  戻り値の条件を調べる
+  Then  順に、Committed が合い、SaveFailed が合い、どの戻り値も合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 0件でも、保存しなければ成功ではない</summary>
+
+```gherkin
+@test @refuted @refute_nothing_found_needs_no_commit
+Scenario: 0件でも、保存しなければ成功ではない
+  Given 一致が0件で、保存していない記録
+  When  Committed が合うと主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 前の実行のコミットは、今回の成功ではない</summary>
+
+```gherkin
+@test @proved @spot_an_earlier_commit_is_not_this_runs_success
+Scenario: 前の実行のコミットは、今回の成功ではない
+  Given 前の実行がコミットした後で、今回は読み込みに失敗した記録、何もしない記録、コミットできた記録
+  When  戻り値の条件を調べる
+  Then  順に、LoadFailed が合い、どの戻り値も合わず、Committed が合う
+```
+
+</details>
+
+<details>
+<summary>Scenario: 前のコミットを今回の成功にしない</summary>
+
+```gherkin
+@test @refuted @refute_earlier_commit_is_a_success
+Scenario: 前のコミットを今回の成功にしない
+  Given 前の実行がコミットし、今回は何もしない記録
+  When  Committed が合うと主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 別の商品の操作は、この商品の結果ではない</summary>
+
+```gherkin
+@test @proved @spot_another_products_steps_are_not_reported
+Scenario: 別の商品の操作は、この商品の結果ではない
+  Given 別の商品を読んだ記録と、別の商品に保存した記録
+  When  戻り値の条件を調べる
+  Then  読み込みの失敗、保存の失敗、コミットのどれも、この商品の結果に合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 別の商品のコミットを成功にしない</summary>
+
+```gherkin
+@test @refuted @refute_other_products_commit_is_a_success
+Scenario: 別の商品のコミットを成功にしない
+  Given 別の商品を読んで、その商品にコミットした記録
+  When  この商品の Committed が合うと主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 読んだ内容と違う保存は、結果に合わない</summary>
+
+```gherkin
+@test @proved @spot_a_save_of_something_else_is_not_reported
+Scenario: 読んだ内容と違う保存は、結果に合わない
+  Given 読んだものと別の内容を保存した記録と、見つけた候補を捨てて0件を保存した記録
+  When  戻り値の条件を調べる
+  Then  コミットできてもできなくても、Committed と SaveFailed は合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 候補を捨てた保存を成功にしない</summary>
+
+```gherkin
+@test @refuted @refute_dropped_candidate_is_a_success
+Scenario: 候補を捨てた保存を成功にしない
+  Given 見つけた候補を捨てて0件をコミットした記録
+  When  Committed が合うと主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: やり直してコミットしたら、失敗ではない</summary>
+
+```gherkin
+@test @proved @spot_a_commit_after_a_failed_try_is_not_a_failure
+Scenario: やり直してコミットしたら、失敗ではない
+  Given 1回目の保存に失敗し、2回目でコミットした記録
+  When  戻り値の条件を調べる
+  Then  SaveFailed と LoadFailed は合わない
+```
+
+</details>
+
+<details>
+<summary>Scenario: やり直してコミットしたものを、失敗にしない</summary>
+
+```gherkin
+@test @refuted @refute_commit_after_a_failed_try_is_a_failure
+Scenario: やり直してコミットしたものを、失敗にしない
+  Given 1回目の保存に失敗し、2回目でコミットした記録
+  When  SaveFailed が合うと主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 読んだ内容の正しい形</summary>
+
+```gherkin
+@test @proved @spot_a_well_formed_material
+Scenario: 読んだ内容の正しい形
+  Given 読めなかった場合、空の内容、長さ0の位置と同じ ID の団体とキャラクターを含む内容
+  When  規則に当てはめる
+  Then  どれも正しい形と認める
+```
+
+</details>
+
+<details>
+<summary>Scenario: 逆の一致を含む内容は正しくない</summary>
+
+```gherkin
+@test @proved @spot_a_reversed_hit_is_not_well_formed
+Scenario: 逆の一致を含む内容は正しくない
+  Given 2件目の一致だけ、終わりが始まりより前の内容
+  When  規則に当てはめる
+  Then  正しい形と認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 逆の作品名を含む内容は正しくない</summary>
+
+```gherkin
+@test @proved @spot_a_reversed_work_name_is_not_well_formed
+Scenario: 逆の作品名を含む内容は正しくない
+  Given 2件目の作品名だけ、終わりが始まりより前の内容
+  When  規則に当てはめる
+  Then  正しい形と認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 同じ組が2行ある内容は正しくない</summary>
+
+```gherkin
+@test @proved @spot_a_pair_saved_twice_is_not_well_formed
+Scenario: 同じ組が2行ある内容は正しくない
+  Given 同じキャラクターが2行、または同じ団体が2行の内容
+  When  規則に当てはめる
+  Then  どちらも正しい形と認めない
+```
+
+</details>
+
+<details>
+<summary>Scenario: 逆の一致を読んだ内容として認めない</summary>
+
+```gherkin
+@test @refuted @refute_reversed_hit_is_well_formed
+Scenario: 逆の一致を読んだ内容として認めない
+  Given 終わりが始まりより前の一致を含む内容
+  When  「正しい形」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 逆の作品名を読んだ内容として認めない</summary>
+
+```gherkin
+@test @refuted @refute_reversed_work_name_is_well_formed
+Scenario: 逆の作品名を読んだ内容として認めない
+  Given 終わりが始まりより前の作品名を含む内容
+  When  「正しい形」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 同じ団体の2行を認めない</summary>
+
+```gherkin
+@test @refuted @refute_pair_saved_twice_is_well_formed
+Scenario: 同じ団体の2行を認めない
+  Given 同じ団体が2行の内容
+  When  「正しい形」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 読み込みは、商品と読んだ内容を記録する</summary>
+
+```gherkin
+@test @proved @spot_a_load_is_recorded_with_what_was_read
+Scenario: 読み込みは、商品と読んだ内容を記録する
+  Given 読めた記録と読めなかった記録に、別の商品や別の内容を当てた場合
+  When  規則に当てはめる
+  Then  頼んだ商品と読んだ内容だけが合う
+```
+
+</details>
+
+<details>
+<summary>Scenario: 読み込みは記録を1つだけ足す</summary>
+
+```gherkin
+@test @proved @spot_a_load_adds_one_step_to_the_history
+Scenario: 読み込みは記録を1つだけ足す
+  Given 1つ足した記録、足さない記録、2つ足した記録、前の記録が変わった記録、保存を足した記録
+  When  規則に当てはめる
+  Then  1つ足した記録だけが合う
+```
+
+</details>
+
+<details>
+<summary>Scenario: 読み込みを別の商品で記録しない</summary>
+
+```gherkin
+@test @refuted @refute_load_is_recorded_for_another_product
+Scenario: 読み込みを別の商品で記録しない
+  Given 商品1を読んだ記録
+  When  「商品2の読み込みの記録」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 記録のない読み込みを認めない</summary>
+
+```gherkin
+@test @refuted @refute_load_leaves_no_record
+Scenario: 記録のない読み込みを認めない
+  Given 読み込みの前と同じ記録
+  When  「読み込みの記録がある」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 保存は、書いた内容と結果を記録する</summary>
+
+```gherkin
+@test @proved @spot_a_save_is_recorded_with_what_it_wrote
+Scenario: 保存は、書いた内容と結果を記録する
+  Given 商品、読んだ内容、候補、変更、コミットの成否の1つだけを変えた記録
+  When  規則に当てはめる
+  Then  すべて同じ記録だけが合う
+```
+
+</details>
+
+<details>
+<summary>Scenario: 保存は記録を1つだけ足す</summary>
+
+```gherkin
+@test @proved @spot_a_save_adds_one_step_to_the_history
+Scenario: 保存は記録を1つだけ足す
+  Given 1つ足した記録、足さない記録、2つ足した記録、前の記録が変わった記録、読み込みを足した記録
+  When  規則に当てはめる
+  Then  1つ足した記録だけが合う
+```
+
+</details>
+
+<details>
+<summary>Scenario: 失敗した保存を、コミットとして記録しない</summary>
+
+```gherkin
+@test @refuted @refute_failed_save_is_recorded_as_committed
+Scenario: 失敗した保存を、コミットとして記録しない
+  Given コミットできない保存の記録
+  When  「コミットできた保存の記録」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 変更の一部を記録から落とさない</summary>
+
+```gherkin
+@test @refuted @refute_save_record_drops_a_change
+Scenario: 変更の一部を記録から落とさない
+  Given 追加と削除を書いた保存の記録
+  When  「追加だけの保存の記録」と主張する
+  Then  Verus は主張を拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 団体、メンバー、追加、更新、削除がそろった保存は成功</summary>
+
+```gherkin
+@test @proved @spot_a_group_and_every_kind_of_change_are_saved
+Scenario: 団体、メンバー、追加、更新、削除がそろった保存は成功
+  Given 団体とメンバーとキャラクターの候補、判定した行、更新、追加、削除を、決まりどおりに保存してコミットした記録
+  When  規則に当てはめる
+  Then  保存した内容は決まりに合う
+  And   Committed が合う
 ```
 
 </details>
