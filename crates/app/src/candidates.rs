@@ -225,6 +225,11 @@ pub async fn save_candidates(
 pub async fn generate_candidates(generator: &mut Generator, product_id: &str) -> (outcome:
     GenerateOutcome)
     ensures
+        // 候補の根拠は、範囲の決まりに合う一致だけ
+        // 範囲の決まりに合う一致が指すものは、すべて候補になる
+        // 根拠は、そのキャラクターか団体を指す一致のうち、最も強いもの
+        // 人が判定した行は、変えも消しもしない
+        // 同じキャラクターか団体の候補は1件
         // 戻り値は実行した操作と一致し、「成功」はコミットできたときだけ返す
         the_generate_outcome_reports_the_steps_that_ran(
             outcome,
