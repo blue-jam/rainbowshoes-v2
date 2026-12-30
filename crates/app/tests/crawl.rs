@@ -15,6 +15,7 @@ use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use rainbowshoes_app::crawl::{CrawlOutcome, Crawler, Shop, run_crawl};
 use rainbowshoes_app::db::Db;
+use rainbowshoes_app::detail::{NextPage, choose_next_page};
 use rainbowshoes_app::shops::{Target, store};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -189,6 +190,22 @@ async fn outcomes(pool: &PgPool) -> Vec<(Option<String>, Option<i32>)> {
         .fetch_all(pool)
         .await
         .unwrap()
+}
+
+/// The listing that would be read next, with every product's page read already.
+async fn next_listing(pool: &PgPool, limit: u32) -> Option<Target> {
+    sqlx::query("UPDATE offers SET detail_text = 'x' WHERE detail_text IS NULL")
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut crawler = crawler(pool, "http://127.0.0.1:9");
+    match choose_next_page(&mut crawler, limit).await {
+        NextPage::NewArrivals => Some(Target::NewArrivals),
+        NextPage::Work(target) => Some(target),
+        NextPage::Nothing => None,
+        NextPage::Detail(id) => panic!("the page of product {id} was chosen"),
+        NextPage::ReadFailed => panic!("the records weren't read"),
+    }
 }
 
 async fn crawl(crawler: &mut Crawler) -> CrawlOutcome {
@@ -457,10 +474,7 @@ async fn a_refusal_stops_the_crawl_until_a_person_resumes_it(pool: PgPool) {
             crawl(&mut crawler).await,
             CrawlOutcome::FetchFailed
         ));
-        assert_eq!(
-            store::next_target(&pool, "amnibus", 1_000).await.unwrap(),
-            None
-        );
+        assert_eq!(next_listing(&pool, 1_000).await, None);
         assert_eq!(paths(&world).len(), asked, "asked while stopped");
         assert!(store::resume(&pool, "amnibus").await.unwrap());
     }
@@ -567,7 +581,7 @@ async fn a_day_has_a_limit_of_requests(pool: PgPool) {
         CrawlOutcome::FetchFailed
     ));
     assert_eq!(paths(&world).len(), 3);
-    assert_eq!(store::next_target(&pool, "amnibus", 3).await.unwrap(), None);
+    assert_eq!(next_listing(&pool, 3).await, None);
     assert!(!stopped(&pool).await);
 
     // The next day has its own count.
@@ -607,7 +621,7 @@ async fn works_are_visited_page_by_page_and_once_a_day(pool: PgPool) {
     );
 
     let mut crawler = crawler(&pool, &base);
-    let next = || async { store::next_target(&pool, "amnibus", 1_000).await.unwrap() };
+    let next = || async { next_listing(&pool, 1_000).await };
     let target = |page| {
         Some(Target::Work {
             title_ids: "7,8".to_owned(),
@@ -769,7 +783,7 @@ async fn a_work_is_not_visited_until_its_page_is_asked_for(pool: PgPool) {
         crawl(&mut crawler(&pool, &base)).await,
         CrawlOutcome::Committed
     ));
-    let next = || async { store::next_target(&pool, "amnibus", 1_000).await.unwrap() };
+    let next = || async { next_listing(&pool, 1_000).await };
     let target = next().await.unwrap();
     put(&world, "/robots.txt", StatusCode::SERVICE_UNAVAILABLE, "");
     let outcome = run_crawl(&mut crawler(&pool, &base), target.clone())
@@ -789,7 +803,7 @@ async fn the_works_leave_the_new_arrivals_their_requests(pool: PgPool) {
         CrawlOutcome::Committed
     ));
     // Between 3 and 26 requests are kept for the rest of the day.
-    let next = || async { store::next_target(&pool, "amnibus", 100).await.unwrap() };
+    let next = || async { next_listing(&pool, 100).await };
     let used = |requests: i32| {
         let pool = pool.clone();
         async move {
@@ -876,7 +890,7 @@ async fn a_forbidden_work_does_not_keep_the_others_waiting(pool: PgPool) {
     );
     let mut crawler = crawler(&pool, &base);
     assert!(matches!(crawl(&mut crawler).await, CrawlOutcome::Committed));
-    let next = || async { store::next_target(&pool, "amnibus", 1_000).await.unwrap() };
+    let next = || async { next_listing(&pool, 1_000).await };
     let target = next().await.unwrap();
     let outcome = run_crawl(&mut crawler, target).await.unwrap();
     assert!(matches!(outcome, CrawlOutcome::FetchFailed));

@@ -107,6 +107,146 @@ fn arrival(entry: &Value) -> anyhow::Result<Item> {
     })
 }
 
+/// What a product's own page says: the ID it names and the text about the product.
+#[derive(Debug)]
+pub struct Detail {
+    pub product_id: String,
+    pub text: String,
+}
+
+/// Elements whose content starts and ends a line.
+const BLOCKS: [&str; 34] = [
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "br",
+    "caption",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hr",
+    "li",
+    "main",
+    "nav",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "table",
+    "tbody",
+    "tfoot",
+    "tr",
+    "ul",
+];
+
+/// A product's own page: the ID at the end of `og:url`, and the whole block of the description
+/// but the company's, one line to each block element. No image is read, nor its text.
+pub fn product_page(html: &str) -> anyhow::Result<Detail> {
+    let mut product_id = None;
+    let mut text = String::new();
+    // How many `div`s of the description are open; 0 before it and after it.
+    let mut in_note = 0_usize;
+    // The `div` of the description that the company's block is, when inside it.
+    let mut company = None;
+    let mut in_code = false;
+    let mut found = false;
+    for token in tokens(html) {
+        match token {
+            Token::StartTag(tag) => {
+                let name = tag.name.as_slice();
+                if name == b"meta" && attribute(&tag, "property").as_deref() == Some("og:url") {
+                    let address = attribute(&tag, "content").context("og:url has no address")?;
+                    let (_, id) = address
+                        .rsplit_once("/products/detail/")
+                        .context("og:url doesn't name a product")?;
+                    ensure!(!id.is_empty(), "og:url names no product");
+                    product_id = Some(digits(id)?);
+                }
+                if matches!(name, b"script" | b"style") {
+                    in_code = true;
+                }
+                if name == b"div" {
+                    if in_note > 0 {
+                        in_note += 1;
+                        if company.is_none() && has_class(&tag, "detailCompany") {
+                            company = Some(in_note);
+                        }
+                    } else if !found && has_class(&tag, "detailNote") {
+                        in_note = 1;
+                        found = true;
+                    }
+                }
+                if in_note > 0 && company.is_none() {
+                    separate(&mut text, name);
+                }
+            }
+            Token::String(string) => {
+                if in_note > 0 && company.is_none() && !in_code {
+                    // A line break in the source is a space on the page.
+                    text.extend(
+                        String::from_utf8_lossy(&string)
+                            .chars()
+                            .map(|c| if c.is_ascii_whitespace() { ' ' } else { c }),
+                    );
+                }
+            }
+            Token::EndTag(tag) => {
+                let name = tag.name.as_slice();
+                if matches!(name, b"script" | b"style") {
+                    in_code = false;
+                }
+                if in_note > 0 && company.is_none() {
+                    separate(&mut text, name);
+                }
+                if name == b"div" && in_note > 0 {
+                    if company == Some(in_note) {
+                        company = None;
+                    }
+                    in_note -= 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    ensure!(found, "the page has no block of the description");
+    ensure!(in_note == 0, "the page ends inside the description");
+    let product_id = product_id.context("the page doesn't name its product")?;
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|line| {
+            let words: Vec<&str> = line.split(' ').filter(|word| !word.is_empty()).collect();
+            words.join(" ")
+        })
+        .filter(|line| !line.is_empty())
+        .collect();
+    Ok(Detail {
+        product_id,
+        text: lines.join("\n"),
+    })
+}
+
+/// What the start or the end of an element puts between two texts.
+fn separate(text: &mut String, name: &[u8]) {
+    if BLOCKS.iter().any(|block| block.as_bytes() == name) {
+        text.push('\n');
+    } else if matches!(name, b"td" | b"th") {
+        text.push(' ');
+    }
+}
+
 /// What is being collected of one card.
 #[derive(Default)]
 struct Card {

@@ -1,8 +1,5 @@
 //! What may be saved from a product's own page, and what the crawler reads next.
 
-// Planning stubs: the bodies and proofs are written after the plan is approved.
-#![allow(unused_variables)]
-
 use vstd::prelude::*;
 
 verus! {
@@ -118,28 +115,74 @@ pub open spec fn the_next_read_follows_the_priority(
     next == the_next_read_of(day, limit, detail_waiting, work_waiting)
 }
 
-// TRUSTED: planning stub; proven after the plan is approved.
-#[verifier::external_body]
+/// Whether the character is one of the blank ones.
+fn blank(c: char) -> (answer: bool)
+    ensures
+        answer == is_blank(c),
+{
+    ('\u{9}' <= c && c <= '\u{d}') || c == ' ' || c == '\u{85}' || c == '\u{a0}' || c == '\u{1680}'
+        || ('\u{2000}' <= c && c <= '\u{200a}') || c == '\u{2028}' || c == '\u{2029}' || c
+        == '\u{202f}' || c == '\u{205f}' || c == '\u{3000}'
+}
+
+// `length` also stops the loop, and the proof names it.
+#[allow(clippy::explicit_counter_loop)]
 pub fn can_save_text(id: &str, text: &str) -> (answer: bool)
     ensures
         // 文章が空白だけか、NUL を含むか、2万字超なら、何も保存しない
         the_answer_says_whether_the_text_can_be_saved(answer, id@, text@),
 {
-    unimplemented!()
+    if id.is_empty() {
+        return false;
+    }
+    // Counted while reading, so that a longer text is left as soon as it is too long.
+    let mut length: usize = 0;
+    let mut something = false;
+    for c in it: text.chars()
+        invariant
+            id@.len() >= 1,
+            it.seq() == text@,
+            length == it.index@,
+            length <= 20_000,
+            forall|i: int| 0 <= i < length ==> #[trigger] text@[i] != '\0',
+            something <==> exists|i: int| 0 <= i < length && !is_blank(#[trigger] text@[i]),
+    {
+        if length == 20_000 || c == '\0' {
+            return false;
+        }
+        assert(c == text@[length as int]);
+        if !blank(c) {
+            something = true;
+        }
+        length += 1;
+    }
+    something
 }
 
 /// `detail_waiting`: some product has no saved text, has fewer than 5 tries and was not tried
 /// today.
 /// `work_waiting`: some work's listing is due.
-// TRUSTED: planning stub; proven after the plan is approved.
-#[verifier::external_body]
 pub fn next_read(day: ShopDay, limit: u32, detail_waiting: bool, work_waiting: bool) -> (next:
     NextRead)
     ensures
         // 停止中か上限なら読まず、新着、詳細、作品の順に読み、残りが新着の分だけなら新着だけを読む
         the_next_read_follows_the_priority(day, limit, detail_waiting, work_waiting, next),
 {
-    unimplemented!()
+    if day.stopped || day.requests >= limit {
+        return NextRead::Nothing;
+    }
+    if day.arrivals_due {
+        return NextRead::NewArrivals;
+    }
+    // Wider than the counts, so that nothing overflows: one request an hour left and 2 spare.
+    let room = (day.requests as i64) < limit as i64 - (24 - day.hour as i64) - 2;
+    if room && detail_waiting {
+        NextRead::Detail
+    } else if room && work_waiting {
+        NextRead::Work
+    } else {
+        NextRead::Nothing
+    }
 }
 
 } // verus!

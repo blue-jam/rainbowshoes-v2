@@ -1,14 +1,11 @@
 //! Reads one product's own page on a shop and saves what it says about the product.
 
-// Planning stubs: the bodies and proofs are written after the plan is approved.
-#![allow(unused_variables, unused_imports, dead_code)]
-
 use vstd::prelude::*;
 
 use crate::crawl::Crawler;
-use crate::shops::Target;
-// Only the planned body calls this.
-#[allow(unused_imports)]
+use crate::shops::amnibus::{self, SITE};
+use crate::shops::client::ShopClient;
+use crate::shops::{Target, store};
 use rainbowshoes_domain::detail::can_save_text;
 use rainbowshoes_domain::detail::{NextRead, ShopDay, next_read};
 #[cfg(verus_only)]
@@ -148,17 +145,17 @@ pub open spec fn is_the_pages_text(text: Seq<char>, page: DetailPage) -> bool {
     text == page.text()
 }
 
-// TRUSTED: planning stub. To be: asks for the page of this product only when the ID is digits,
-// robots.txt allows the address, the shop's interval (30 seconds, or a longer Crawl-delay) has
-// passed and the day's limit allows; asks for no image, follows no redirect and does not retry.
-// A 404 or another failed answer makes the shop wait; a refusal, or an unreadable page that asks
-// for a person, stops the crawl. It returns a page only when the response arrived, the page names
-// its product's digits in `og:url` and holds the block of the description. The text is that whole
-// block but the company's logo, with the notes, one line to each block element. On `None` the
-// client's `deferred` is true when the reading ended before the page itself was asked for
-// (robots.txt could not be read, no turn could be claimed, the day's limit or a stop). It is false
-// for a path robots.txt forbids and for an ID that is not digits, whatever it was before, so those
-// count as tries. The `ensures` states none of this; tests against a stand-in shop check it.
+// TRUSTED: asks for the page of this product only when the ID is digits, robots.txt allows the
+// address, the shop's interval (30 seconds, or a longer Crawl-delay) has passed and the day's limit
+// allows; asks for no image, follows no redirect and does not retry. A 404 or another failed answer
+// makes the shop wait; a refusal, or an unreadable page that asks for a person, stops the crawl. It
+// returns a page only when the response arrived, the page names its product's digits in `og:url`
+// and holds the block of the description. The text is that whole block but the company's, with the
+// notes, one line to each block element (shops/amnibus.rs). On `None` the client's `deferred` is
+// true when the reading ended before the page itself was asked for (robots.txt could not be read,
+// no turn could be claimed, the day's limit or a stop). It is false for a path robots.txt forbids
+// and for an ID that is not digits, whatever it was before, so those count as tries. The `ensures`
+// states none of this; tests against a stand-in shop check it (tests/detail.rs).
 #[verifier::external_body]
 pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Option<DetailPage>)
     ensures
@@ -170,36 +167,55 @@ pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Opt
             page,
         ),
 {
-    unimplemented!()
+    match read_product(&mut crawler.client, product_id).await {
+        Ok(detail) => {
+            tracing::info!(
+                site = SITE,
+                product_id,
+                characters = detail.text.chars().count(),
+                "Read a product's page"
+            );
+            Some(DetailPage { product_id: detail.product_id, text: detail.text })
+        }
+        Err(error) => {
+            tracing::error!(
+                site = SITE,
+                product_id,
+                error = %format!("{error:#}"),
+                "Reading a product's page failed"
+            );
+            None
+        }
+    }
 }
 
-// TRUSTED: planning stub. To be: copies the ID the page shows.
+// TRUSTED: copies the ID the page shows.
 #[verifier::external_body]
 pub fn shown_id(page: &DetailPage) -> (id: String)
     ensures
         // ページが表示している商品 ID をそのまま返す
         is_the_shown_id(id@, *page),
 {
-    unimplemented!()
+    page.product_id.clone()
 }
 
-// TRUSTED: planning stub. To be: copies the page's text.
+// TRUSTED: copies the page's text.
 #[verifier::external_body]
 pub fn page_text(page: &DetailPage) -> (text: String)
     ensures
         // ページの文章をそのまま返す
         is_the_pages_text(text@, *page),
 {
-    unimplemented!()
+    page.text.clone()
 }
 
-// TRUSTED: planning stub. To be: writes the page's text to the one `amnibus` offer of this product
-// that has no text yet, and changes no other column. The caller records the try and its day
-// before the fetch, sets the day again after a page that was asked for (a turn may come after
-// midnight), and takes both back when `deferred`. It returns
-// true only when exactly that row was written and the commit was confirmed. After a lost answer to
-// COMMIT the text may be saved although it returns false. The `ensures` states none of this; tests
-// on PostgreSQL check it.
+// TRUSTED: writes the page's text to the one `amnibus` offer of this product that has no text yet,
+// and changes no other column (shops/store.rs). The caller records the try and its day before the
+// fetch, sets the day again after a page that was asked for (a turn may come after midnight), and
+// takes both back when `deferred` (crawl.rs, `run_detail`). It returns true only when exactly that
+// row was written and the commit was confirmed. After a lost answer to COMMIT the text may be saved
+// although it returns false. The `ensures` states none of this; tests on PostgreSQL check it
+// (tests/detail.rs).
 #[verifier::external_body]
 pub async fn save_detail(crawler: &mut Crawler, product_id: &str, page: &DetailPage) -> (committed:
     bool)
@@ -215,12 +231,24 @@ pub async fn save_detail(crawler: &mut Crawler, product_id: &str, page: &DetailP
             committed,
         ),
 {
-    unimplemented!()
+    tracing::info!(site = SITE, product_id, "Saving a product's text");
+    match store::save_detail(crawler.db.pool(), SITE, product_id, &page.text).await {
+        Ok(true) => {
+            tracing::info!(site = SITE, product_id, "Saving a product's text committed");
+            true
+        }
+        Ok(false) => {
+            tracing::warn!(site = SITE, product_id, "No offer was waiting for the text");
+            false
+        }
+        Err(error) => {
+            tracing::error!(site = SITE, product_id, %error, "Saving a product's text failed");
+            false
+        }
+    }
 }
 
 /// The reading of one product's page.
-// TRUSTED: planning stub; proven after the plan is approved.
-#[verifier::external_body]
 pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: DetailOutcome)
     ensures
         // ページを読めないか、別の商品のページなら、何も保存しない
@@ -233,7 +261,49 @@ pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: 
             product_id@,
         ),
 {
-    unimplemented!()
+    let ghost before = crawler.detail_steps();
+    let ghost asked = product_id@;
+    let page = match fetch_detail(crawler, product_id).await {
+        Some(page) => page,
+        None => {
+            proof {
+                let ran = seq![DetailStep::Fetched(asked, None)];
+                assert(crawler.detail_steps() =~= before + ran);
+            }
+            return DetailOutcome::FetchFailed;
+        },
+    };
+    let shown = shown_id(&page);
+    let text = page_text(&page);
+    let ghost read = DetailStep::Fetched(asked, Some((shown@, text@)));
+    if shown.as_str() != product_id {
+        proof {
+            let ran = seq![read];
+            assert(crawler.detail_steps() =~= before + ran);
+            assert(the_detail_steps_of_the_outcome(DetailOutcome::OtherProduct, ran, asked));
+        }
+        return DetailOutcome::OtherProduct;
+    }
+    if !can_save_text(product_id, text.as_str()) {
+        proof {
+            let ran = seq![read];
+            assert(crawler.detail_steps() =~= before + ran);
+            assert(the_detail_steps_of_the_outcome(DetailOutcome::Unusable, ran, asked));
+        }
+        return DetailOutcome::Unusable;
+    }
+    let committed = save_detail(crawler, product_id, &page).await;
+    let outcome = if committed {
+        DetailOutcome::Committed
+    } else {
+        DetailOutcome::SaveFailed
+    };
+    proof {
+        let ran = seq![read, DetailStep::Saved(asked, text@, committed)];
+        assert(crawler.detail_steps() =~= before + ran);
+        assert(the_detail_steps_of_the_outcome(outcome, ran, asked));
+    }
+    outcome
 }
 
 /// What waits to be read, as the shop's records say.
@@ -309,26 +379,29 @@ pub open spec fn the_choice_follows_the_records(
         }
 }
 
-// TRUSTED: planning stub. To be: reads whether the shop is stopped, today's requests and hour
-// (JST), whether the new arrivals are due (no run of the new arrivals
-// started within the hour, whatever its outcome; runs that read a product's page don't count), the
-// product to read (no saved text, fewer than 5 tries, not tried today; untried ones first, then
-// the newest), and the
-// work's listing that is due (one under way first, then one not visited for 24 hours, the one
-// visited longest ago first). `None` when
-// a query fails. The `ensures` states none of this; tests on PostgreSQL check it.
+// TRUSTED: reads whether the shop is stopped, today's requests and hour (JST), whether the new
+// arrivals are due (no run of the new arrivals started within the hour, whatever its outcome; runs
+// that read a product's page don't count), the product to read (no saved text, fewer than 5 tries,
+// not tried today; untried ones first, then the newest), and the work's listing that is due (one
+// under way first, then one not visited for 24 hours, the one visited longest ago first)
+// (shops/store.rs). `None` when a query fails. The `ensures` states none of this; tests on
+// PostgreSQL check it (tests/crawl.rs, tests/detail.rs).
 #[verifier::external_body]
 pub async fn read_waiting(crawler: &mut Crawler) -> (read: Option<Waiting>)
     ensures
         // 待っているページは、停止、今日の回数、新着の時刻、未保存の商品、作品の巡回の記録から読む
         the_records_were_read(old(crawler).choice_reads(), final(crawler).choice_reads(), read),
 {
-    unimplemented!()
+    match store::waiting(crawler.db.pool(), SITE).await {
+        Ok(waiting) => Some(waiting),
+        Err(error) => {
+            tracing::error!(site = SITE, %error, "Reading what waits to be read failed");
+            None
+        }
+    }
 }
 
 /// The choice of the page to read now. The crawl loop reads no page that this did not name.
-// TRUSTED: planning stub; proven after the plan is approved.
-#[verifier::external_body]
 pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextPage)
     ensures
         // 記録を1回読み、停止と上限を守り、新着、詳細、作品の順で選び、読めなければ何も選ばない
@@ -339,10 +412,51 @@ pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextP
             next,
         ),
 {
-    unimplemented!()
+    let ghost before = crawler.choice_reads();
+    let read = read_waiting(crawler).await;
+    let ghost seen = read;
+    let next = match read {
+        None => NextPage::ReadFailed,
+        Some(waiting) => {
+            let day = waiting.day;
+            let detail = waiting.detail;
+            let work = waiting.work;
+            let work_waits = matches!(work, Some(Target::Work { .. }));
+            match next_read(day, limit, detail.is_some(), work_waits) {
+                NextRead::NewArrivals => NextPage::NewArrivals,
+                NextRead::Detail => NextPage::Detail(detail.unwrap()),
+                NextRead::Work => NextPage::Work(work.unwrap()),
+                NextRead::Nothing => NextPage::Nothing,
+            }
+        },
+    };
+    assert(the_page_chosen_follows(seen, limit, next));
+    assert(crawler.choice_reads() == before.push(seen));
+    next
 }
 
 } // verus!
+
+/// The product's page, fetched and read.
+async fn read_product(
+    client: &mut ShopClient,
+    product_id: &str,
+) -> anyhow::Result<amnibus::Detail> {
+    if product_id.is_empty() || !product_id.bytes().all(|b| b.is_ascii_digit()) {
+        client.give_up();
+        anyhow::bail!("the ID is not made of digits: {product_id:?}");
+    }
+    let body = client
+        .page(&format!("/products/detail/{product_id}"))
+        .await?;
+    match amnibus::product_page(&body) {
+        Ok(detail) => Ok(detail),
+        Err(error) => {
+            client.check_challenge(&body).await?;
+            Err(error)
+        }
+    }
+}
 
 #[cfg(test)]
 mod spots {

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH before AS (\n               SELECT id, detail_tried_on FROM offers\n               WHERE site = $1 AND site_product_id = $2 FOR UPDATE\n           )\n           UPDATE offers o\n           SET detail_tries = o.detail_tries + 1,\n               detail_tried_on = (now() AT TIME ZONE 'Asia/Tokyo')::date\n           FROM before WHERE o.id = before.id\n           RETURNING before.detail_tried_on::text",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "detail_tried_on",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "59f49985a6b0afc057b1f26a2d8215ecf2fa39b57a5f275e8a08e2c77eb0abb0"
+}

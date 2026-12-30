@@ -25,3 +25,8 @@ fn an_unknown_command_fails() {
 fn import_masters_fails_without_a_database() {
     assert!(!worker(&["import-masters"]));
 }
+
+#[test]
+fn retry_details_fails_without_a_database() {
+    assert!(!worker(&["retry-details"]));
+}

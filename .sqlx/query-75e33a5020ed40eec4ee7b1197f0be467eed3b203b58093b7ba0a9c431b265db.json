@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT site_product_id FROM offers\n         WHERE site = $1 AND detail_text IS NULL AND detail_tries < $2\n           AND (detail_tried_on IS NULL\n                OR detail_tried_on < (now() AT TIME ZONE 'Asia/Tokyo')::date)\n         ORDER BY detail_tries > 0, created_at DESC,\n                  length(site_product_id) DESC, site_product_id DESC\n         LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "site_product_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "offers",
+            "name": "site_product_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "75e33a5020ed40eec4ee7b1197f0be467eed3b203b58093b7ba0a9c431b265db"
+}

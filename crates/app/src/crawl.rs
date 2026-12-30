@@ -7,6 +7,7 @@ use anyhow::Context;
 use vstd::prelude::*;
 
 use crate::db::Db;
+use crate::detail::{DetailOutcome, NextPage, choose_next_page, crawl_detail};
 use crate::shops::amnibus::{self, SITE};
 use crate::shops::client::{DAILY_LIMIT, INTERVAL, ShopClient};
 use crate::shops::{Listing, Target, store};
@@ -48,8 +49,10 @@ pub enum CrawlOutcome {
 // TRUSTED: opaque to Verus. Only the adapters below can touch what it holds.
 #[verifier::external_body]
 pub struct Crawler {
-    db: Db,
-    client: ShopClient,
+    pub(crate) db: Db,
+    pub(crate) client: ShopClient,
+    /// The requests of a day, the same count that `client` keeps.
+    daily_limit: i32,
     /// The listing that the next crawl reads.
     target: Target,
     /// How many products the last page read held, and on all its pages.
@@ -584,6 +587,7 @@ impl Crawler {
         Ok(Self {
             db,
             client,
+            daily_limit: shop.daily_limit,
             target: Target::NewArrivals,
             read: None,
         })
@@ -622,6 +626,67 @@ pub async fn run_crawl(crawler: &mut Crawler, target: Target) -> anyhow::Result<
     match recorded {
         Ok(()) => tracing::info!(site = SITE, "Recording the end of the crawl committed"),
         Err(error) => tracing::warn!(site = SITE, %error, "Recording the end of the crawl failed"),
+    }
+    Ok(outcome)
+}
+
+/// One turn of the crawl loop: reads the page that is chosen, and no other.
+pub async fn crawl_next(crawler: &mut Crawler) -> anyhow::Result<()> {
+    let limit = u32::try_from(crawler.daily_limit).unwrap_or(0);
+    match choose_next_page(crawler, limit).await {
+        // Already logged where the read failed.
+        NextPage::ReadFailed | NextPage::Nothing => Ok(()),
+        NextPage::NewArrivals => run_crawl(crawler, Target::NewArrivals).await.map(drop),
+        NextPage::Work(target) => run_crawl(crawler, target).await.map(drop),
+        NextPage::Detail(product_id) => run_detail(crawler, &product_id).await.map(drop),
+    }
+}
+
+/// One reading of a product's page. The try and its day are recorded before anything is asked of
+/// the shop, and taken back if the page is never asked for. An error means that they couldn't be
+/// recorded, and nothing was fetched.
+pub async fn run_detail(crawler: &mut Crawler, product_id: &str) -> anyhow::Result<DetailOutcome> {
+    tracing::info!(
+        site = SITE,
+        product_id,
+        "Recording a try at a product's page"
+    );
+    let attempt = store::record_try(crawler.db.pool(), SITE, product_id)
+        .await
+        .context("recording the try at the product's page failed")?;
+    tracing::info!(site = SITE, product_id, "Recording the try committed");
+    let outcome = crawl_detail(crawler, product_id).await;
+    let name = match outcome {
+        DetailOutcome::FetchFailed => "fetch_failed",
+        DetailOutcome::OtherProduct => "other_product",
+        DetailOutcome::Unusable => "unusable",
+        DetailOutcome::SaveFailed => "save_failed",
+        DetailOutcome::Committed => "committed",
+    };
+    tracing::info!(
+        site = SITE,
+        product_id,
+        outcome = name,
+        "Recording the end of a try"
+    );
+    let recorded = store::record_try_end(
+        crawler.db.pool(),
+        attempt,
+        SITE,
+        product_id,
+        name,
+        !crawler.client.deferred(),
+    )
+    .await;
+    match recorded {
+        Ok(()) => tracing::info!(
+            site = SITE,
+            product_id,
+            "Recording the end of the try committed"
+        ),
+        Err(error) => {
+            tracing::warn!(site = SITE, product_id, %error, "Recording the end of the try failed")
+        }
     }
     Ok(outcome)
 }

@@ -101,6 +101,12 @@ impl ShopClient {
         self.deferred
     }
 
+    /// Records that a page is given up without being asked for, and would be again: whatever the
+    /// last page left behind, this one is not deferred.
+    pub fn give_up(&mut self) {
+        self.deferred = false;
+    }
+
     /// The page at `path`, if robots.txt allows it and the shop gives it.
     pub async fn page(&mut self, path: &str) -> anyhow::Result<String> {
         let robots = self.robots().await;
