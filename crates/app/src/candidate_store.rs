@@ -1,5 +1,7 @@
 //! The candidates' tables in PostgreSQL.
 
+use std::collections::HashSet;
+
 use rainbowshoes_domain::candidate::{
     Candidate, CandidateChange, Field, Hit, Member, StoredCandidate, TermKind,
 };
@@ -77,18 +79,7 @@ pub async fn load(
     )
     .fetch_one(&mut *snapshot)
     .await?;
-    let stored = sqlx::query_as!(
-        StoredCandidate,
-        r#"SELECT false AS "group!", character_id::text AS "subject!",
-                  judgement IS NOT NULL AS "judged!"
-           FROM product_characters WHERE product_id = $1::text::uuid
-           UNION ALL
-           SELECT true, group_id::text, judgement IS NOT NULL
-           FROM product_groups WHERE product_id = $1::text::uuid"#,
-        product_id,
-    )
-    .fetch_all(&mut *snapshot)
-    .await?;
+    let stored = read_stored(&mut snapshot, product_id).await?;
     let scope = match product.work_id {
         Some(work) => load_works(&mut snapshot, &work).await?,
         None => Scope::Everything(load_everyone(&mut snapshot, known).await?),
@@ -101,6 +92,24 @@ pub async fn load(
         stored,
         scope,
     })
+}
+
+async fn read_stored(
+    transaction: &mut Transaction<'static, Postgres>,
+    product_id: &str,
+) -> sqlx::Result<Vec<StoredCandidate>> {
+    sqlx::query_as!(
+        StoredCandidate,
+        r#"SELECT false AS "group!", character_id::text AS "subject!",
+                  judgement IS NOT NULL AS "judged!"
+           FROM product_characters WHERE product_id = $1::text::uuid
+           UNION ALL
+           SELECT true, group_id::text, judgement IS NOT NULL
+           FROM product_groups WHERE product_id = $1::text::uuid"#,
+        product_id,
+    )
+    .fetch_all(&mut **transaction)
+    .await
 }
 
 /// The names of the work and of the works one relation away.
@@ -264,7 +273,8 @@ struct Plan {
 }
 
 /// Writes the changes and what the candidates were made from, in one transaction. A row that a
-/// person added or judged since the load is left alone.
+/// person added or judged since the load is left alone. An error, with nothing written, if another
+/// making of this product's candidates was saved since the load.
 pub async fn save(
     pool: &PgPool,
     product_id: &str,
@@ -292,6 +302,7 @@ pub async fn save(
     }
     // An error drops the transaction, which rolls it back.
     let mut transaction = pool.begin().await?;
+    refuse_if_overtaken(&mut transaction, product_id, stored).await?;
     save_characters(&mut transaction, product_id, &characters).await?;
     save_groups(&mut transaction, product_id, &groups).await?;
     sqlx::query!(
@@ -306,6 +317,38 @@ pub async fn save(
     .execute(&mut *transaction)
     .await?;
     transaction.commit().await
+}
+
+/// The changes fit only the rows they were planned for. Without this, the rows another making
+/// added or deleted meanwhile would stay wrong, and `made_from` would say that nothing is out of
+/// date. People only add judged rows and judge rows.
+async fn refuse_if_overtaken(
+    transaction: &mut Transaction<'static, Postgres>,
+    product_id: &str,
+    stored: &[StoredCandidate],
+) -> sqlx::Result<()> {
+    // One save of a product at a time. Rows may still refer to the product meanwhile.
+    sqlx::query_scalar!(
+        r#"SELECT 1 AS "locked!" FROM products WHERE id = $1::text::uuid FOR NO KEY UPDATE"#,
+        product_id,
+    )
+    .fetch_one(&mut **transaction)
+    .await?;
+    let now = read_stored(transaction, product_id).await?;
+    let pairs = |rows: &[StoredCandidate], unjudged_only: bool| -> HashSet<(bool, String)> {
+        rows.iter()
+            .filter(|row| !(unjudged_only && row.judged))
+            .map(|row| (row.group, row.subject.clone()))
+            .collect()
+    };
+    let planned_for = pairs(stored, true);
+    if pairs(&now, true).is_subset(&planned_for) && planned_for.is_subset(&pairs(&now, false)) {
+        Ok(())
+    } else {
+        Err(sqlx::Error::Protocol(
+            "the saved candidates changed since they were read".to_owned(),
+        ))
+    }
 }
 
 async fn save_characters(

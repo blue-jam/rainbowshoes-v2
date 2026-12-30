@@ -31,7 +31,14 @@ impl Words {
     pub fn open(dictionary: &Path) -> anyhow::Result<Self> {
         let bytes = std::fs::read(dictionary)
             .with_context(|| format!("reading {} failed", dictionary.display()))?;
-        let config = Config::new_embedded().context("reading Sudachi's settings failed")?;
+        let mut config = Config::new_embedded().context("reading Sudachi's settings failed")?;
+        // This one joins a word with the reading in brackets after it, which would hide where a
+        // short name ends: 凛(りん).
+        config.input_text_plugins.retain(|plugin| {
+            !plugin["class"]
+                .as_str()
+                .is_some_and(|class| class.ends_with(".IgnoreYomiganaPlugin"))
+        });
         let dictionary = JapaneseDictionary::from_cfg_storage_with_embedded_chardef(
             &config,
             SudachiDicData::new(Storage::Owned(bytes)),
@@ -228,10 +235,17 @@ fn lines<'a>(name: &'a str, detail: Option<&'a str>) -> impl Iterator<Item = Lin
         (Field::Detail, detail.unwrap_or("")),
     ];
     texts.into_iter().flat_map(|(field, text)| {
-        text.split(['\n', '\r'])
+        text.split(is_line_end)
             .enumerate()
             .map(move |(number, line)| Line::new(field, number, line))
     })
+}
+
+fn is_line_end(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\u{b}' | '\u{c}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
 }
 
 fn is_latin_or_digit(c: char) -> bool {
@@ -239,8 +253,10 @@ fn is_latin_or_digit(c: char) -> bool {
         || (matches!(c, '\u{c0}'..='\u{24f}' | '\u{1e00}'..='\u{1eff}') && c.is_alphabetic())
 }
 
+/// The double hyphen (U+30A0) and the middle dot (U+30FB) are punctuation.
 fn is_kana_or_kanji(c: char) -> bool {
-    matches!(c, '\u{3005}'..='\u{3007}' | '\u{3041}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}'
+    matches!(c, '\u{3005}'..='\u{3007}' | '\u{3041}'..='\u{309f}' | '\u{30a1}'..='\u{30fa}'
+        | '\u{30fc}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}'
         | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}'
         | '\u{20000}'..='\u{3ffff}')
 }

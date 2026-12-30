@@ -219,7 +219,8 @@ pub async fn load_material(generator: &mut Generator, product_id: &str) -> (mate
 // the term, kind and field of `material.hits[found[..].hit]`, and records `material.made_from` as it
 // is, reading nothing again. It never writes the judgement columns. An insert whose pair got a row
 // meanwhile does nothing, and updates and deletes touch only rows that still have no judgement, so
-// what a person decides between the load and the save stays. It returns true only when the commit
+// what a person decides between the load and the save stays. When another making of the same
+// product was saved in between, it writes nothing and returns false. It returns true only when the commit
 // was confirmed; false after a lost answer to COMMIT leaves the outcome unknown (candidate_store.rs).
 // The `ensures` states none of this; tests on PostgreSQL check it (tests/candidates.rs).
 #[verifier::external_body]

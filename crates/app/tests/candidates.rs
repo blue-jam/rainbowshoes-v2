@@ -491,3 +491,58 @@ async fn part_of_a_works_name_or_nickname_is_dropped(pool: PgPool) {
     let expected = [row("涼風ハルカ", "ハルカ", "given_name", "detail")];
     assert_eq!(saved(&pool, &both).await, expected);
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_making_that_was_overtaken_is_refused_and_made_again(pool: PgPool) {
+    let work = work(&pool, "作品甲").await;
+    character(&pool, &work, "星野灯子").await;
+    character(&pool, &work, "月島澪奈").await;
+    let rename = async |name: &str| {
+        set(&pool, &format!("UPDATE products SET name = '{name}'")).await;
+    };
+    let product = product(&pool, &work, "無題", "").await;
+    let (mut one, mut other) = (generator(&pool), generator(&pool));
+    // What is saved before, what the first reads, and what the second reads and must be left.
+    for (before, first, second) in [
+        ("無題", "星野灯子", "月島澪奈"),
+        ("星野灯子", "無題", "星野灯子 新"),
+    ] {
+        rename(before).await;
+        make(&pool, &product).await;
+        rename(first).await;
+        let old = load_material(&mut one, &product).await.unwrap();
+        rename(second).await;
+        let new = load_material(&mut other, &product).await.unwrap();
+        assert!(finish(&mut one, &product, &old).await);
+        assert!(!finish(&mut other, &product, &new).await);
+        let round = generate_outdated(&mut other).await.unwrap();
+        assert_eq!((round.committed, round.failed), (1, 0));
+        let expected = second.split(' ').next().unwrap();
+        assert_eq!(names(&pool, &product).await, [expected]);
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_latin_name_may_hold_a_middle_dot(pool: PgPool) {
+    let expected = [(0, 0, 5, true, true), (0, 6, 11, false, true)];
+    assert_eq!(hits(&pool, "AB・CD", "AB・CD XAB・CDY").await, expected);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_reading_in_brackets_hides_no_name(pool: PgPool) {
+    for text in ["凛（りん）のアクスタ", "絵柄は凛(リン)、他"] {
+        let found = hits(&pool, "凛", text).await;
+        assert!(found.iter().any(|hit| hit.3), "{text}: {found:?}");
+        set(
+            &pool,
+            "TRUNCATE products, characters, works, offers, candidate_runs CASCADE",
+        )
+        .await;
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn no_line_end_is_crossed(pool: PgPool) {
+    let text = "あ\u{2028}い\u{85}あ\u{b}い\nあい";
+    assert_eq!(hits(&pool, "あい", text).await.len(), 1);
+}
