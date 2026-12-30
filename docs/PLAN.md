@@ -101,7 +101,7 @@ compose.yaml     開発用の PostgreSQL、OpenSearch、Mailpit、Auth Emulator
 
 ## 4. 検証方針(PDD Kit / Verus)
 
-[githubnext/pdd-kit](https://github.com/githubnext/pdd-kit) を使う。
+[githubnext/pdd-kit](https://github.com/githubnext/pdd-kit) を使う。レビューの体制など、PDD Kit と変える点は [検証の進め方](verification.md) に書く。
 
 ### 進め方
 
