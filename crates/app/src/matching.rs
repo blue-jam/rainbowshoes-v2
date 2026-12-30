@@ -20,13 +20,6 @@ use crate::masters::clean_text;
 /// at most.
 const MOST_CHARS: usize = 12_000;
 
-fn keep_only(plugins: &mut Vec<serde_json::Value>, name: &str) {
-    plugins.retain(|plugin| {
-        let class = plugin["class"].as_str();
-        class.is_some_and(|class| class.rsplit('.').next() == Some(name))
-    });
-}
-
 /// Splits text into words.
 pub struct Words {
     dictionary: JapaneseDictionary,
@@ -41,10 +34,13 @@ impl Words {
         let mut config = Config::new_embedded().context("reading Sudachi's settings failed")?;
         // Sudachi's other plugins hide where a short name ends. They join a word with the reading
         // in brackets after it (凛(りん)), read a row of dashes as a long vowel (ミク---), and join
-        // an unknown word in katakana with its neighbours (リンポスター).
-        keep_only(&mut config.input_text_plugins, "DefaultInputTextPlugin");
-        // Digits in a row stay one word.
-        keep_only(&mut config.path_rewrite_plugins, "JoinNumericPlugin");
+        // short units: an unknown word in katakana with its neighbours (リンポスター), and digits
+        // with the kanji for numbers (①一花).
+        config.input_text_plugins.retain(|plugin| {
+            let class = plugin["class"].as_str();
+            class.is_some_and(|class| class.ends_with(".DefaultInputTextPlugin"))
+        });
+        config.path_rewrite_plugins.clear();
         let dictionary = JapaneseDictionary::from_cfg_storage_with_embedded_chardef(
             &config,
             SudachiDicData::new(Storage::Owned(bytes)),
@@ -77,6 +73,9 @@ impl Words {
             }
             start = end;
         }
+        // Each digit is a short unit, but a number is one word.
+        let is_digit = |at: usize| line.get(at).is_some_and(char::is_ascii_digit);
+        boundaries.retain(|at| !(*at > 0 && is_digit(at - 1) && is_digit(*at)));
         Ok(boundaries)
     }
 }

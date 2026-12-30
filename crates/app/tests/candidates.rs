@@ -573,6 +573,8 @@ async fn a_row_deleted_after_its_judgement_was_taken_back_is_made_again(pool: Pg
 #[sqlx::test(migrations = "../../migrations")]
 async fn what_is_next_to_a_short_name_does_not_hide_it(pool: PgPool) {
     for (name, text) in [
+        ("一花", "一花①"),
+        ("百", "百2026"),
         ("ミク", "ミク---"),
         ("ミク", "ミク〜〜"),
         ("リン", "リンポスター"),
@@ -580,11 +582,25 @@ async fn what_is_next_to_a_short_name_does_not_hide_it(pool: PgPool) {
         ("レイ", "レイフィギュア"),
     ] {
         let found = hits(&pool, name, text).await;
-        assert_eq!(found, [(0, 0, 2, true, false)], "{text}");
+        let end = name.chars().count();
+        assert_eq!(found, [(0, 0, end, true, false)], "{text}");
     }
 }
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_name_does_not_start_inside_a_number(pool: PgPool) {
     assert_eq!(hits(&pool, "2号", "12号").await, [(0, 1, 3, false, false)]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn numbered_names_are_all_found(pool: PgPool) {
+    let work = work(&pool, "作品甲").await;
+    let names_of = ["一花", "二乃", "三玖", "四葉", "五月", "七海"];
+    for name in names_of {
+        character(&pool, &work, name).await;
+    }
+    let text = "①一花 ②二乃 ③三玖 ④四葉 No.5五月 全6七海";
+    let product = product(&pool, &work, "缶バッジ", text).await;
+    make(&pool, &product).await;
+    assert_eq!(names(&pool, &product).await.len(), names_of.len());
 }
