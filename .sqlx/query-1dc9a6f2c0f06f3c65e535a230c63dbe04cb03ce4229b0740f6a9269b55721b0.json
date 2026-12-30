@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM product_characters\n         WHERE product_id = $1::text::uuid AND character_id = ANY($2::text[]::uuid[])\n           AND judgement IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1dc9a6f2c0f06f3c65e535a230c63dbe04cb03ce4229b0740f6a9269b55721b0"
+}

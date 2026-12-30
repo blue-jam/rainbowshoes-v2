@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.name, p.work_id::text AS work_id,\n                  (SELECT o.detail_text FROM offers o\n                   WHERE o.product_id = p.id AND o.detail_text IS NOT NULL\n                   ORDER BY o.created_at, o.id LIMIT 1) AS detail,\n                  candidate_source(p.id, $2) AS \"made_from!\"\n           FROM products p WHERE p.id = $1::text::uuid",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "work_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "detail",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "made_from!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b86d8d1e9570d6e8a71e6bd019afc062745dad579e8c811a6eb5d4ed15cc4761"
+}

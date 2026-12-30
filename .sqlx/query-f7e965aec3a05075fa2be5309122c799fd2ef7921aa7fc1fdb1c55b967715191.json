@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id::text AS \"id!\"\n           FROM products p LEFT JOIN candidate_runs r ON r.product_id = p.id\n           WHERE r.made_from IS DISTINCT FROM candidate_source(p.id, $1)\n           ORDER BY p.created_at, p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f7e965aec3a05075fa2be5309122c799fd2ef7921aa7fc1fdb1c55b967715191"
+}

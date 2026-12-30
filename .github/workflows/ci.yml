@@ -37,6 +37,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Get the Sudachi dictionary, the one in deploy/api.Dockerfile
+        # The host serves no HTTPS. The checksum guards the download.
+        run: |
+          curl --fail --location --silent --show-error --output "$RUNNER_TEMP/dictionary.zip" \
+            "http://sudachi.s3-website-ap-northeast-1.amazonaws.com/sudachidict/sudachi-dictionary-20261015-core.zip"
+          echo "7001000b26608be75e6d58501b0afacf2020de5176e567e9b16a75d7aab21199  $RUNNER_TEMP/dictionary.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/dictionary.zip" -d "$RUNNER_TEMP"
+          echo "SUDACHI_DICTIONARY=$RUNNER_TEMP/sudachi-dictionary-20261015/system_core.dic" >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked
       - run: cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features rustls,postgres
       - name: Apply the migrations

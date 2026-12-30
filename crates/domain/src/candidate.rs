@@ -274,11 +274,271 @@ pub open spec fn candidates_follow_the_rules(
     &&& no_pair_is_listed_twice(found)
 }
 
+/// The candidates hold the pair, with evidence at least as strong as the occurrence `h`.
+pub open spec fn is_covered(
+    hits: Seq<Hit>,
+    found: Seq<Candidate>,
+    h: int,
+    group: bool,
+    subject: Seq<char>,
+) -> bool {
+    exists|c: int|
+        0 <= c < found.len() && (#[trigger] found[c]).group == group && found[c].subject@ == subject
+            && strength(hits[found[c].hit as int]) <= strength(hits[h])
+}
+
+/// Every pair that was covered still is.
+pub open spec fn covered_pairs_stay_covered(
+    hits: Seq<Hit>,
+    before: Seq<Candidate>,
+    after: Seq<Candidate>,
+) -> bool {
+    forall|h: int, group: bool, subject: Seq<char>| #[trigger]
+        is_covered(hits, before, h, group, subject) ==> is_covered(hits, after, h, group, subject)
+}
+
+/// The occurrences before `end` that count have their pairs covered.
+pub open spec fn usable_hits_before_are_covered(
+    hits: Seq<Hit>,
+    work_names: Seq<Span>,
+    members: Seq<Member>,
+    has_work: bool,
+    found: Seq<Candidate>,
+    end: int,
+) -> bool {
+    forall|h: int, group: bool, subject: Seq<char>|
+        0 <= h < end && is_usable(hits[h], hits, work_names, has_work) && #[trigger] supports(
+            hits[h],
+            group,
+            subject,
+            members,
+        ) ==> is_covered(hits, found, h, group, subject)
+}
+
+/// The occurrence is one of the hits, counts, and points at the pair.
+pub open spec fn is_evidence_for(
+    hits: Seq<Hit>,
+    work_names: Seq<Span>,
+    members: Seq<Member>,
+    has_work: bool,
+    h: int,
+    group: bool,
+    subject: Seq<char>,
+) -> bool {
+    &&& 0 <= h < hits.len()
+    &&& is_usable(hits[h], hits, work_names, has_work)
+    &&& supports(hits[h], group, subject, members)
+}
+
+pub open spec fn is_the_strength_of(strength_found: usize, hit: Hit) -> bool {
+    strength_found == strength(hit)
+}
+
+pub open spec fn says_whether_it_is_strictly_inside(
+    answer: bool,
+    inner: Span,
+    outer: Span,
+) -> bool {
+    answer == strictly_inside(inner, outer)
+}
+
+pub open spec fn says_whether_it_stands_as_a_word(answer: bool, hit: Hit) -> bool {
+    answer == stands_as_a_word(hit)
+}
+
+pub open spec fn says_whether_it_is_usable(
+    answer: bool,
+    hit: Hit,
+    hits: Seq<Hit>,
+    work_names: Seq<Span>,
+    has_work: bool,
+) -> bool {
+    answer == is_usable(hit, hits, work_names, has_work)
+}
+
+/// The span starts no later than it ends.
+pub open spec fn is_in_order(span: Span) -> bool {
+    span.start <= span.end
+}
+
+/// Smaller is stronger, as `strength` says.
+fn strength_of(hit: &Hit) -> (found: usize)
+    ensures
+        is_the_strength_of(found, *hit),
+{
+    let kind = match hit.kind {
+        TermKind::FullName => 0,
+        TermKind::Alias => 1,
+        TermKind::GivenName => 2,
+        TermKind::FamilyName => 3,
+        TermKind::Group => 4,
+    };
+    let field = match hit.span.field {
+        Field::ProductName => 0,
+        Field::Detail => 1,
+    };
+    2 * kind + field
+}
+
+fn lies_strictly_inside(inner: &Span, outer: &Span) -> (answer: bool)
+    requires
+        is_in_order(*inner),
+        is_in_order(*outer),
+    ensures
+        says_whether_it_is_strictly_inside(answer, *inner, *outer),
+{
+    let same_field = matches!(inner.field, Field::ProductName) == matches!(
+        outer.field,
+        Field::ProductName
+    );
+    same_field && inner.line == outer.line && outer.start <= inner.start && inner.end <= outer.end
+        && inner.end - inner.start < outer.end - outer.start
+}
+
+fn is_a_word(hit: &Hit) -> (answer: bool)
+    requires
+        is_in_order(hit.span),
+    ensures
+        says_whether_it_stands_as_a_word(answer, *hit),
+{
+    hit.on_boundary || (!hit.latin && hit.span.end - hit.span.start > 3)
+}
+
+/// Whether the occurrence counts. What reads only the occurrence itself comes first: a text can
+/// have thousands of them, and the rest compares it with every other.
+fn counts(hit: &Hit, hits: &Vec<Hit>, work_names: &Vec<Span>, has_work: bool) -> (answer: bool)
+    requires
+        every_span_is_in_order(hits@, work_names@),
+        is_in_order(hit.span),
+    ensures
+        says_whether_it_is_usable(answer, *hit, hits@, work_names@, has_work),
+{
+    if !is_a_word(hit) {
+        return false;
+    }
+    if has_work {
+        let mut w: usize = 0;
+        while w < work_names.len()
+            invariant
+                w <= work_names.len(),
+                has_work,
+                every_span_is_in_order(hits@, work_names@),
+                is_in_order(hit.span),
+                forall|i: int|
+                    0 <= i < w ==> !strictly_inside(hit.span, #[trigger] work_names@[i]),
+            decreases work_names.len() - w,
+        {
+            if lies_strictly_inside(&hit.span, &work_names[w]) {
+                assert(part_of_a_work_name(*hit, work_names@));
+                return false;
+            }
+            w += 1;
+        }
+    } else {
+        let full_name = matches!(hit.kind, TermKind::FullName);
+        if !full_name || hit.span.end - hit.span.start < 3 {
+            return false;
+        }
+    }
+    let mut i: usize = 0;
+    while i < hits.len()
+        invariant
+            i <= hits.len(),
+            every_span_is_in_order(hits@, work_names@),
+            is_in_order(hit.span),
+            forall|k: int|
+                0 <= k < i ==> !(stands_as_a_word(#[trigger] hits@[k]) && strictly_inside(
+                    hit.span,
+                    hits@[k].span,
+                )),
+        decreases hits.len() - i,
+    {
+        if lies_strictly_inside(&hit.span, &hits[i].span) && is_a_word(&hits[i]) {
+            assert(inside_a_longer_name(*hit, hits@));
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Adds the pair, or gives the one already there this evidence if it is stronger.
+fn offer(
+    found: &mut Vec<Candidate>,
+    hits: &Vec<Hit>,
+    h: usize,
+    group: bool,
+    subject: &String,
+    Ghost(rules): Ghost<(Seq<Span>, Seq<Member>, bool)>,
+)
+    requires
+        is_evidence_for(hits@, rules.0, rules.1, rules.2, h as int, group, subject@),
+        every_candidate_has_a_usable_hit(hits@, rules.0, rules.1, rules.2, old(found)@),
+        no_pair_is_listed_twice(old(found)@),
+    ensures
+        every_candidate_has_a_usable_hit(hits@, rules.0, rules.1, rules.2, final(found)@),
+        no_pair_is_listed_twice(final(found)@),
+        is_covered(hits@, final(found)@, h as int, group, subject@),
+        covered_pairs_stay_covered(hits@, old(found)@, final(found)@),
+{
+    let ghost before = found@;
+    let mut c: usize = 0;
+    while c < found.len()
+        invariant
+            c <= found.len(),
+            found@ == before,
+            h < hits.len(),
+            is_evidence_for(hits@, rules.0, rules.1, rules.2, h as int, group, subject@),
+            every_candidate_has_a_usable_hit(hits@, rules.0, rules.1, rules.2, before),
+            no_pair_is_listed_twice(before),
+            before == old(found)@,
+            forall|k: int|
+                0 <= k < c ==> !((#[trigger] before[k]).group == group && before[k].subject@
+                    == subject@),
+        decreases found.len() - c,
+    {
+        if found[c].group == group && found[c].subject.as_str() == subject.as_str() {
+            assert(0 <= before[c as int].hit < hits@.len());
+            if strength_of(&hits[h]) < strength_of(&hits[found[c].hit]) {
+                let stronger = Candidate { group, subject: subject.clone(), hit: h };
+                found.set(c, stronger);
+                proof {
+                    assert forall|h2: int, g: bool, s: Seq<char>| #[trigger]
+                        is_covered(hits@, before, h2, g, s) implies is_covered(
+                        hits@,
+                        found@,
+                        h2,
+                        g,
+                        s,
+                    ) by {
+                        let k = choose|k: int|
+                            0 <= k < before.len() && (#[trigger] before[k]).group == g
+                                && before[k].subject@ == s && strength(hits@[before[k].hit as int])
+                                <= strength(hits@[h2]);
+                        assert(found@[k].group == g && found@[k].subject@ == s);
+                    }
+                }
+            }
+            assert(found@[c as int].group == group && found@[c as int].subject@ == subject@);
+            return;
+        }
+        c += 1;
+    }
+    found.push(Candidate { group, subject: subject.clone(), hit: h });
+    proof {
+        let last = before.len() as int;
+        assert(found@[last].group == group && found@[last].subject@ == subject@);
+        assert forall|h2: int, g: bool, s: Seq<char>| #[trigger]
+            is_covered(hits@, before, h2, g, s) implies is_covered(hits@, found@, h2, g, s) by {
+            let k = choose|k: int|
+                0 <= k < before.len() && (#[trigger] before[k]).group == g && before[k].subject@
+                    == s && strength(hits@[before[k].hit as int]) <= strength(hits@[h2]);
+            assert(found@[k] == before[k]);
+        }
+    }
+}
+
 /// The candidates of a product: each character and group once, with its strongest evidence.
-// TRUSTED: planning stub. The body is written and proven after the spec is approved.
-#[verifier::external_body]
-// The stub reads no argument. Removed with the stub.
-#[allow(unused_variables)]
 pub fn select_candidates(
     hits: &Vec<Hit>,
     work_names: &Vec<Span>,
@@ -298,7 +558,115 @@ pub fn select_candidates(
         // 同じキャラクターか団体の候補は1件
         no_pair_is_listed_twice(found@),
 {
-    unimplemented!()
+    let mut found: Vec<Candidate> = Vec::new();
+    let mut h: usize = 0;
+    while h < hits.len()
+        invariant
+            h <= hits.len(),
+            every_span_is_in_order(hits@, work_names@),
+            every_candidate_has_a_usable_hit(hits@, work_names@, members@, has_work, found@),
+            no_pair_is_listed_twice(found@),
+            usable_hits_before_are_covered(
+                hits@,
+                work_names@,
+                members@,
+                has_work,
+                found@,
+                h as int,
+            ),
+        decreases hits.len() - h,
+    {
+        let hit = &hits[h];
+        if counts(hit, hits, work_names, has_work) {
+            let is_group = matches!(hit.kind, TermKind::Group);
+            offer(
+                &mut found,
+                hits,
+                h,
+                is_group,
+                &hit.subject,
+                Ghost((work_names@, members@, has_work)),
+            );
+            if is_group {
+                let mut m: usize = 0;
+                while m < members.len()
+                    invariant
+                        m <= members.len(),
+                        h < hits.len(),
+                        *hit == hits@[h as int],
+                        hit.kind == TermKind::Group,
+                        is_usable(*hit, hits@, work_names@, has_work),
+                        every_candidate_has_a_usable_hit(
+                            hits@,
+                            work_names@,
+                            members@,
+                            has_work,
+                            found@,
+                        ),
+                        no_pair_is_listed_twice(found@),
+                        usable_hits_before_are_covered(
+                            hits@,
+                            work_names@,
+                            members@,
+                            has_work,
+                            found@,
+                            h as int,
+                        ),
+                        is_covered(hits@, found@, h as int, true, hit.subject@),
+                        forall|k: int|
+                            0 <= k < m && (#[trigger] members@[k]).group@ == hit.subject@
+                                ==> is_covered(
+                                hits@,
+                                found@,
+                                h as int,
+                                false,
+                                members@[k].character@,
+                            ),
+                    decreases members.len() - m,
+                {
+                    if members[m].group.as_str() == hit.subject.as_str() {
+                        assert(is_member(members@, hit.subject@, members@[m as int].character@));
+                        offer(
+                            &mut found,
+                            hits,
+                            h,
+                            false,
+                            &members[m].character,
+                            Ghost((work_names@, members@, has_work)),
+                        );
+                    }
+                    m += 1;
+                }
+            }
+        }
+        h += 1;
+    }
+    proof {
+        assert forall|k: int, group: bool, subject: Seq<char>|
+            0 <= k < hits@.len() && is_usable(hits@[k], hits@, work_names@, has_work)
+                && #[trigger] supports(hits@[k], group, subject, members@) implies is_listed(
+            found@,
+            group,
+            subject,
+        ) by {
+            assert(is_covered(hits@, found@, k, group, subject));
+        }
+        assert forall|c: int, k: int|
+            0 <= c < found@.len() && 0 <= k < hits@.len() && is_usable(
+                #[trigger] hits@[k],
+                hits@,
+                work_names@,
+                has_work,
+            ) && supports(
+                hits@[k],
+                (#[trigger] found@[c]).group,
+                found@[c].subject@,
+                members@,
+            ) implies strength(hits@[found@[c].hit as int]) <= strength(hits@[k]) by {
+            assert(is_covered(hits@, found@, k, found@[c].group, found@[c].subject@));
+        }
+    }
+    found
 }
 
 /// The saved row and the candidate are the same character or group.
@@ -361,6 +729,18 @@ pub open spec fn each_change_fits_the_rows(
         }
 }
 
+/// The candidate is in a change, or a person judged the row of its pair.
+pub open spec fn is_saved_or_judged(
+    stored: Seq<StoredCandidate>,
+    candidate: Candidate,
+    changes: Seq<CandidateChange>,
+    f: int,
+) -> bool {
+    (exists|c: int| 0 <= c < changes.len() && written(#[trigger] changes[c]) == Some(f)) || (
+    exists|r: int|
+        0 <= r < stored.len() && (#[trigger] stored[r]).judged && same_pair(stored[r], candidate))
+}
+
 /// Every candidate is written, unless a person already judged its row.
 pub open spec fn every_candidate_is_saved(
     stored: Seq<StoredCandidate>,
@@ -368,12 +748,7 @@ pub open spec fn every_candidate_is_saved(
     changes: Seq<CandidateChange>,
 ) -> bool {
     forall|f: int|
-        0 <= f < found.len() ==> (exists|c: int|
-            0 <= c < changes.len() && written(#[trigger] changes[c]) == Some(f)) || (exists|r: int|
-            0 <= r < stored.len() && (#[trigger] stored[r]).judged && same_pair(
-                stored[r],
-                #[trigger] found[f],
-            ))
+        0 <= f < found.len() ==> is_saved_or_judged(stored, #[trigger] found[f], changes, f)
 }
 
 /// Every row no person judged, and no longer found, is deleted.
@@ -410,11 +785,110 @@ pub open spec fn changes_follow_the_candidate_rules(
     &&& nothing_is_changed_twice(changes)
 }
 
+/// `every_candidate_is_saved` for the candidates before `end`.
+pub open spec fn candidates_before_are_saved(
+    stored: Seq<StoredCandidate>,
+    found: Seq<Candidate>,
+    changes: Seq<CandidateChange>,
+    end: int,
+) -> bool {
+    forall|f: int| 0 <= f < end ==> is_saved_or_judged(stored, #[trigger] found[f], changes, f)
+}
+
+/// Every change so far writes a candidate before `end`.
+pub open spec fn only_candidates_before_are_written(
+    changes: Seq<CandidateChange>,
+    end: int,
+) -> bool {
+    forall|c: int|
+        0 <= c < changes.len() ==> written(#[trigger] changes[c]) is Some && written(changes[c])->0
+            < end
+}
+
+/// Every deletion so far is of a row before `end`.
+pub open spec fn only_rows_before_are_deleted(changes: Seq<CandidateChange>, end: int) -> bool {
+    forall|c: int|
+        0 <= c < changes.len() ==> match #[trigger] changes[c] {
+            CandidateChange::Delete { row } => row < end,
+            _ => true,
+        }
+}
+
+/// `every_stale_row_is_deleted` for the rows before `end`.
+pub open spec fn stale_rows_before_are_deleted(
+    stored: Seq<StoredCandidate>,
+    found: Seq<Candidate>,
+    changes: Seq<CandidateChange>,
+    end: int,
+) -> bool {
+    forall|r: int|
+        0 <= r < end && !(#[trigger] stored[r]).judged && (forall|f: int|
+            0 <= f < found.len() ==> !same_pair(stored[r], #[trigger] found[f])) ==> exists|c: int|
+            0 <= c < changes.len() && touched(#[trigger] changes[c]) == Some(r)
+}
+
+/// The row found is the pair's, or no row is.
+pub open spec fn is_the_row_of(
+    row: Option<usize>,
+    stored: Seq<StoredCandidate>,
+    candidate: Candidate,
+) -> bool {
+    match row {
+        Some(r) => r < stored.len() && same_pair(stored[r as int], candidate),
+        None => forall|r: int|
+            0 <= r < stored.len() ==> !same_pair(#[trigger] stored[r], candidate),
+    }
+}
+
+pub open spec fn says_whether_it_is_still_found(
+    answer: bool,
+    row: StoredCandidate,
+    found: Seq<Candidate>,
+) -> bool {
+    answer == exists|f: int| 0 <= f < found.len() && same_pair(row, #[trigger] found[f])
+}
+
+fn row_of(stored: &Vec<StoredCandidate>, candidate: &Candidate) -> (row: Option<usize>)
+    ensures
+        is_the_row_of(row, stored@, *candidate),
+{
+    let mut r: usize = 0;
+    while r < stored.len()
+        invariant
+            r <= stored.len(),
+            forall|k: int| 0 <= k < r ==> !same_pair(#[trigger] stored@[k], *candidate),
+        decreases stored.len() - r,
+    {
+        if stored[r].group == candidate.group && stored[r].subject.as_str()
+            == candidate.subject.as_str() {
+            return Some(r);
+        }
+        r += 1;
+    }
+    None
+}
+
+fn is_still_found(row: &StoredCandidate, found: &Vec<Candidate>) -> (answer: bool)
+    ensures
+        says_whether_it_is_still_found(answer, *row, found@),
+{
+    let mut f: usize = 0;
+    while f < found.len()
+        invariant
+            f <= found.len(),
+            forall|k: int| 0 <= k < f ==> !same_pair(*row, #[trigger] found@[k]),
+        decreases found.len() - f,
+    {
+        if row.group == found[f].group && row.subject.as_str() == found[f].subject.as_str() {
+            assert(same_pair(*row, found@[f as int]));
+            return true;
+        }
+        f += 1;
+    }
+    false
+}
+
 /// The writes that bring the saved candidates up to the new ones.
-// TRUSTED: planning stub. The body is written and proven after the spec is approved.
-#[verifier::external_body]
-// The stub reads no argument. Removed with the stub.
-#[allow(unused_variables)]
 pub fn plan_candidate_changes(stored: &Vec<StoredCandidate>, found: &Vec<Candidate>) -> (changes:
     Vec<CandidateChange>)
     requires
@@ -432,7 +906,122 @@ pub fn plan_candidate_changes(stored: &Vec<StoredCandidate>, found: &Vec<Candida
         every_stale_row_is_deleted(stored@, found@, changes@),
         nothing_is_changed_twice(changes@),
 {
-    unimplemented!()
+    let mut changes: Vec<CandidateChange> = Vec::new();
+    let mut f: usize = 0;
+    while f < found.len()
+        invariant
+            f <= found.len(),
+            no_two_stored_rows_share_a_pair(stored@),
+            no_pair_is_listed_twice(found@),
+            judged_rows_are_left_alone(stored@, changes@),
+            each_change_fits_the_rows(stored@, found@, changes@),
+            nothing_is_changed_twice(changes@),
+            only_candidates_before_are_written(changes@, f as int),
+            candidates_before_are_saved(stored@, found@, changes@, f as int),
+        decreases found.len() - f,
+    {
+        let ghost before = changes@;
+        match row_of(stored, &found[f]) {
+            None => {
+                changes.push(CandidateChange::Insert { found: f });
+                assert(written(changes@[before.len() as int]) == Some(f as int));
+            },
+            Some(row) => {
+                if !stored[row].judged {
+                    changes.push(CandidateChange::Update { row, found: f });
+                    assert(written(changes@[before.len() as int]) == Some(f as int));
+                }
+            },
+        }
+        proof {
+            assert forall|k: int| 0 <= k < before.len() implies #[trigger] changes@[k]
+                == before[k] by {}
+            assert(nothing_is_changed_twice(changes@)) by {
+                assert forall|i: int, j: int|
+                    0 <= i < changes@.len() && 0 <= j < changes@.len() && ((touched(
+                        #[trigger] changes@[i],
+                    ) is Some && touched(changes@[i]) == touched(#[trigger] changes@[j])) || (
+                    written(changes@[i]) is Some && written(changes@[i]) == written(
+                        changes@[j],
+                    ))) implies i == j by {
+                    // Two updates of one row write candidates of one pair, so the same candidate.
+                    assert(0 <= i < before.len() ==> written(before[i])->0 < f);
+                    assert(0 <= j < before.len() ==> written(before[j])->0 < f);
+                }
+            }
+            assert(candidates_before_are_saved(stored@, found@, changes@, f + 1)) by {
+                assert forall|k: int| 0 <= k < f + 1 implies is_saved_or_judged(
+                    stored@,
+                    #[trigger] found@[k],
+                    changes@,
+                    k,
+                ) by {
+                    if k < f {
+                        assert(is_saved_or_judged(stored@, found@[k], before, k));
+                        if exists|c: int|
+                            0 <= c < before.len() && written(#[trigger] before[c]) == Some(k) {
+                            let c = choose|c: int|
+                                0 <= c < before.len() && written(#[trigger] before[c]) == Some(k);
+                            assert(written(changes@[c]) == Some(k));
+                        }
+                    }
+                }
+            }
+        }
+        f += 1;
+    }
+    let mut r: usize = 0;
+    while r < stored.len()
+        invariant
+            r <= stored.len(),
+            judged_rows_are_left_alone(stored@, changes@),
+            each_change_fits_the_rows(stored@, found@, changes@),
+            nothing_is_changed_twice(changes@),
+            only_rows_before_are_deleted(changes@, r as int),
+            candidates_before_are_saved(stored@, found@, changes@, found@.len() as int),
+            stale_rows_before_are_deleted(stored@, found@, changes@, r as int),
+        decreases stored.len() - r,
+    {
+        let ghost before = changes@;
+        if !stored[r].judged && !is_still_found(&stored[r], found) {
+            changes.push(CandidateChange::Delete { row: r });
+            assert(touched(changes@[before.len() as int]) == Some(r as int));
+        }
+        proof {
+            assert forall|k: int| 0 <= k < before.len() implies #[trigger] changes@[k]
+                == before[k] by {}
+            assert(candidates_before_are_saved(stored@, found@, changes@, found@.len() as int)) by {
+                assert forall|k: int| 0 <= k < found@.len() implies is_saved_or_judged(
+                    stored@,
+                    #[trigger] found@[k],
+                    changes@,
+                    k,
+                ) by {
+                    if exists|c: int|
+                        0 <= c < before.len() && written(#[trigger] before[c]) == Some(k) {
+                        let c = choose|c: int|
+                            0 <= c < before.len() && written(#[trigger] before[c]) == Some(k);
+                        assert(written(changes@[c]) == Some(k));
+                    }
+                }
+            }
+            assert forall|k: int|
+                0 <= k < r + 1 && !(#[trigger] stored@[k]).judged && (forall|f: int|
+                    0 <= f < found@.len() ==> !same_pair(
+                        stored@[k],
+                        #[trigger] found@[f],
+                    )) implies exists|c: int|
+                0 <= c < changes@.len() && touched(#[trigger] changes@[c]) == Some(k) by {
+                if k < r {
+                    let c = choose|c: int|
+                        0 <= c < before.len() && touched(#[trigger] before[c]) == Some(k);
+                    assert(touched(changes@[c]) == Some(k));
+                }
+            }
+        }
+        r += 1;
+    }
+    changes
 }
 
 } // verus!

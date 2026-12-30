@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO product_characters (product_id, character_id, term, kind, field)\n         SELECT $1::text::uuid, n.id::uuid, n.term, n.kind, n.field\n         FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[]) AS n (id, term, kind, field)\n         ON CONFLICT (product_id, character_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ef1d68de78623cce1e40a5304fd1d0fb999f6f25b1d6f9d02b6419e9c0ff2bb9"
+}

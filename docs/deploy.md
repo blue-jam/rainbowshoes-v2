@@ -77,6 +77,24 @@ worker retry-details
 
 説明の欄の読み方は、1商品のページだけを見て決めています。詳細ページの取得を始めたら、最初の数十件の `offers.detail_text` を人が確かめます。
 
+## 候補生成
+
+worker は10分ごとに、商品名、本文、作品、マスタ、規則の版のどれかが変わった商品を探し、キャラクターと団体の候補を作ります([計画](../plans/m3-candidates.md))。候補は、まだ画面にも通知にも使いません。すぐ実行するには、worker コンテナで次を実行します。
+
+```bash
+worker generate-candidates
+```
+
+結果を確かめる SQL です。`postgres` のコンテナで `psql -U rainbowshoes -d rainbowshoes` を開いて実行します。
+
+```sql
+-- 商品ごとの候補数の分布(0件も数える)
+SELECT found, count(*) FROM candidate_runs GROUP BY found ORDER BY found;
+-- 多く一致した語
+SELECT term, kind, count(DISTINCT product_id) AS products
+FROM product_characters GROUP BY term, kind ORDER BY products DESC LIMIT 30;
+```
+
 ## 更新と切り戻し
 
 - 更新: CI の成功後に、Coolify で **Deploy** を押す。

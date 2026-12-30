@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO candidate_runs (product_id, made_from, found)\n         VALUES ($1::text::uuid, $2, $3)\n         ON CONFLICT (product_id) DO UPDATE\n         SET made_from = EXCLUDED.made_from, found = EXCLUDED.found, made_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ac00c7ba8572ccb02abec659389f28d292314a0569bb2ea87fef7f386afcdac7"
+}

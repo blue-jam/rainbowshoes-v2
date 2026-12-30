@@ -1,6 +1,7 @@
 //! Settings come from environment variables and are checked at startup.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 use anyhow::Context;
 
@@ -17,6 +18,8 @@ pub struct WorkerConfig {
     /// Whether to crawl AMNIBUS. Off unless `CRAWL_AMNIBUS` is `on`, so that a development
     /// worker doesn't ask a real shop.
     pub crawl_amnibus: bool,
+    /// Sudachi's `system_core.dic` in the V0 format. Without it no candidates are made.
+    pub sudachi_dictionary: Option<PathBuf>,
 }
 
 impl ApiConfig {
@@ -49,6 +52,9 @@ impl WorkerConfig {
                 Some("on") => true,
                 Some(other) => anyhow::bail!("CRAWL_AMNIBUS is on or off, not {other}"),
             },
+            sudachi_dictionary: lookup("SUDACHI_DICTIONARY")
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from),
         })
     }
 }
@@ -86,6 +92,20 @@ mod tests {
             ("MASTERS_DUMP_URL", "http://d"),
         ];
         assert_eq!(worker(&elsewhere).as_deref(), Some("http://d"));
+    }
+
+    #[test]
+    fn candidates_are_made_only_with_a_dictionary() {
+        let worker = |path| {
+            let vars = [
+                ("DATABASE_URL", "postgres://x"),
+                ("SUDACHI_DICTIONARY", path),
+            ];
+            WorkerConfig::from_lookup(lookup(&vars)).map(|config| config.sudachi_dictionary)
+        };
+        assert_eq!(worker("").unwrap(), None);
+        let path = "/d/system_core.dic";
+        assert_eq!(worker(path).unwrap(), Some(PathBuf::from(path)));
     }
 
     #[test]

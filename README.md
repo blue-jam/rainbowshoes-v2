@@ -28,6 +28,8 @@ worker はマスタがないと、起動してすぐ取り込みを始めます�
 
 取り込みを繰り返し確かめる場合は、保存したダンプを手元の HTTP サーバーで配り、`MASTERS_DUMP_URL` で指定します。
 
+候補生成には Sudachi の辞書が要ります。[配布元](http://sudachi.s3-website-ap-northeast-1.amazonaws.com/sudachidict/sudachi-dictionary-20261015-core.zip)から取得して展開し、`SUDACHI_DICTIONARY` に `system_core.dic` のパスを指定します(SHA-256 は `deploy/api.Dockerfile` にあります)。指定がないと、worker は候補を作りません。1回だけ実行する場合は `cargo run --bin worker generate-candidates` です。
+
 5432 番が使用中なら、`POSTGRES_PORT=15432 docker compose up -d` のように変えて、`DATABASE_URL` も合わせます。
 
 ## 検査
@@ -35,7 +37,7 @@ worker はマスタがないと、起動してすぐ取り込みを始めます�
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # PostgreSQL が必要
+cargo test --workspace                 # PostgreSQL と SUDACHI_DICTIONARY が必要
 cargo deny check
 cd apps/web && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm e2e
 ```

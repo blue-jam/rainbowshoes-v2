@@ -2,14 +2,19 @@
 
 // The planned signatures take `&Vec`.
 #![allow(clippy::ptr_arg)]
-// The stubs read no argument and nothing calls them yet. Removed with the stubs.
-#![allow(unused_variables, dead_code)]
 
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::Context;
 use vstd::prelude::*;
 
+use crate::candidate_store::{self as store, Everyone, Scope};
 use crate::db::Db;
+use crate::matching::{Names, Words, find_names, find_work_names, length};
 use rainbowshoes_domain::candidate::{
-    Candidate, CandidateChange, Hit, Member, Span, StoredCandidate,
+    Candidate, CandidateChange, Hit, Member, Span, StoredCandidate, plan_candidate_changes,
+    select_candidates,
 };
 #[cfg(verus_only)]
 use rainbowshoes_domain::candidate::{
@@ -56,7 +61,10 @@ pub enum GenerateOutcome {
 // TRUSTED: opaque to Verus. Only the adapters below can touch what it holds.
 #[verifier::external_body]
 pub struct Generator {
-    pub(crate) db: Db,
+    db: Db,
+    words: Words,
+    /// Every character's full name, and the import they were read after.
+    everyone: Option<(i64, Arc<Names>)>,
 }
 
 impl Generator {
@@ -154,21 +162,22 @@ pub open spec fn the_generate_outcome_reports_the_steps_that_ran(
         }
 }
 
-// TRUSTED: planning stub. To be, all from one snapshot of the database:
+// TRUSTED: all from one snapshot of the database (candidate_store.rs, matching.rs):
 // - The scope of a product with a work: that work and the works related to it (one step of
 //   `work_relations`). Characters whose primary work, or a row of `character_works`, is in the
 //   scope; the groups of those works; every `group_members` row of those groups. Names looked for:
 //   full names, aliases, given names, family names and group names. `work_names` holds every place
 //   the name or a nickname of a work in the scope occurs.
 // - Without a work: the full name of every character, nothing else; `work_names` and `members` are
-//   empty.
+//   empty. Names under three characters, which the rules never count there, are left out. The
+//   names are read again after each committed import, the only thing that changes them.
 // - The product's name and text, line by line. Names and lines are normalized alike (NFKC, white
 //   space removed, lower case); a match never crosses lines. Every occurrence is reported,
 //   overlaps included, with the registered name, its kind and its character or group, and
 //   `on_boundary` and `latin` as `Hit` defines them.
 // - `stored`: every saved candidate of the product. `made_from`: what was read.
-// The `ensures` states none of this; tests on PostgreSQL and on fixed texts check it, with a
-// Latin name right next to kana among them.
+// The `ensures` states none of this; tests on PostgreSQL and on fixed texts check it
+// (tests/candidates.rs), with a Latin name right next to kana among them.
 #[verifier::external_body]
 pub async fn load_material(generator: &mut Generator, product_id: &str) -> (material: Option<
     Material,
@@ -184,15 +193,35 @@ pub async fn load_material(generator: &mut Generator, product_id: &str) -> (mate
         // Note: the spans are in order and the saved rows hold each pair once.
         the_material_is_well_formed(material),
 {
-    unimplemented!()
+    match read_material(generator, product_id).await {
+        Ok(material) => {
+            tracing::info!(
+                product_id,
+                has_work = material.has_work,
+                hits = material.hits.len(),
+                stored = material.stored.len(),
+                "Read what the candidates are made from"
+            );
+            Some(material)
+        }
+        Err(error) => {
+            tracing::error!(
+                product_id,
+                error = %format!("{error:#}"),
+                "Reading what the candidates are made from failed"
+            );
+            None
+        }
+    }
 }
 
-// TRUSTED: planning stub. To be: in one transaction, writes the changes of this product, each with
+// TRUSTED: in one transaction, writes the changes of this product, each with
 // the term, kind and field of `material.hits[found[..].hit]`, and records `material.made_from` as it
 // is, reading nothing again. It never writes the judgement columns. An insert whose pair got a row
 // meanwhile does nothing, and updates and deletes touch only rows that still have no judgement, so
 // what a person decides between the load and the save stays. It returns true only when the commit
-// was confirmed. The `ensures` states none of this; tests on PostgreSQL check it.
+// was confirmed; false after a lost answer to COMMIT leaves the outcome unknown (candidate_store.rs).
+// The `ensures` states none of this; tests on PostgreSQL check it (tests/candidates.rs).
 #[verifier::external_body]
 pub async fn save_candidates(
     generator: &mut Generator,
@@ -216,12 +245,34 @@ pub async fn save_candidates(
             committed,
         ),
 {
-    unimplemented!()
+    tracing::info!(
+        product_id,
+        candidates = found.len(),
+        changes = changes.len(),
+        "Saving a product's candidates"
+    );
+    let saved = store::save(
+        generator.db.pool(),
+        product_id,
+        &material.made_from,
+        &material.hits,
+        &material.stored,
+        found,
+        changes,
+    );
+    match saved.await {
+        Ok(()) => {
+            tracing::info!(product_id, "Saving a product's candidates committed");
+            true
+        }
+        Err(error) => {
+            tracing::error!(product_id, %error, "Saving a product's candidates failed");
+            false
+        }
+    }
 }
 
 /// Makes the candidates of one product and saves them.
-// TRUSTED: planning stub. The body is written and proven after the spec is approved.
-#[verifier::external_body]
 pub async fn generate_candidates(generator: &mut Generator, product_id: &str) -> (outcome:
     GenerateOutcome)
     ensures
@@ -238,12 +289,162 @@ pub async fn generate_candidates(generator: &mut Generator, product_id: &str) ->
             product_id@,
         ),
 {
-    unimplemented!()
+    let ghost before = generator.steps();
+    let ghost product = product_id@;
+    let material = match load_material(generator, product_id).await {
+        Some(material) => material,
+        None => {
+            proof {
+                let ran = seq![CandidateStep::Loaded(product, None)];
+                assert(generator.steps() =~= before + ran);
+            }
+            return GenerateOutcome::LoadFailed;
+        },
+    };
+    let found = select_candidates(
+        &material.hits,
+        &material.work_names,
+        &material.members,
+        material.has_work,
+    );
+    let changes = plan_candidate_changes(&material.stored, &found);
+    // One try only: no outcome stands for two saves.
+    let committed = save_candidates(generator, product_id, &material, &found, &changes).await;
+    let outcome = if committed {
+        GenerateOutcome::Committed
+    } else {
+        GenerateOutcome::SaveFailed
+    };
+    proof {
+        let ran = seq![
+            CandidateStep::Loaded(product, Some(material)),
+            CandidateStep::Saved(product, material, found@, changes@, committed),
+        ];
+        assert(generator.steps() =~= before + ran);
+        assert(what_is_saved_follows_the_candidate_rules(material, found@, changes@));
+        assert(saved_what_the_rules_allow(ran, product, committed));
+    }
+    outcome
 }
 
 } // verus!
 
+/// The version of the rules, the search and the dictionary. Raise it when any of them changes, and
+/// every product's candidates are made again.
+const RULES: i32 = 1;
+
+impl Generator {
+    /// `dictionary` is Sudachi's `system_core.dic`, held in memory until this is dropped.
+    pub fn new(db: Db, dictionary: &Path) -> anyhow::Result<Self> {
+        Ok(Self {
+            db,
+            words: Words::open(dictionary)?,
+            everyone: None,
+        })
+    }
+}
+
+/// Reads one product and finds the names in it.
+async fn read_material(generator: &mut Generator, product_id: &str) -> anyhow::Result<Material> {
+    let known = generator.everyone.as_ref().map(|(import, _)| *import);
+    let loaded = store::load(generator.db.pool(), product_id, RULES, known)
+        .await
+        .context("reading the database failed")?;
+    let detail = loaded.detail.as_deref();
+    let (names, members, work_names, has_work) = match loaded.scope {
+        Scope::Works {
+            names,
+            members,
+            work_names,
+        } => {
+            let work_names = find_work_names(&work_names, &loaded.name, detail)?;
+            (Arc::new(Names::new(names)?), members, work_names, true)
+        }
+        Scope::Everything(everyone) => {
+            let names = everyones_names(generator, everyone).await?;
+            (names, Vec::new(), Vec::new(), false)
+        }
+    };
+    Ok(Material {
+        has_work,
+        hits: find_names(&names, &generator.words, &loaded.name, detail)?,
+        made_from: loaded.made_from,
+        work_names,
+        members,
+        stored: loaded.stored,
+    })
+}
+
+/// Every character's full name, prepared again only when they were read again.
+async fn everyones_names(
+    generator: &mut Generator,
+    everyone: Everyone,
+) -> anyhow::Result<Arc<Names>> {
+    match everyone {
+        Everyone::Unchanged => {
+            let (_, names) = generator.everyone.as_ref().context("no names were kept")?;
+            Ok(names.clone())
+        }
+        Everyone::Read { import, mut names } => {
+            // The old ones go first: a set takes hundreds of megabytes.
+            generator.everyone = None;
+            let shortest = 3;
+            names.retain(|name| length(&name.term) >= shortest);
+            // Preparing them takes seconds of computing.
+            let names = Arc::new(tokio::task::spawn_blocking(|| Names::new(names)).await??);
+            tracing::info!(names = names.len(), "Prepared every character's full name");
+            // Before the first import nothing tells whether the names have changed.
+            generator.everyone = import.map(|import| (import, names.clone()));
+            Ok(names)
+        }
+    }
+}
+
+/// How one round of making candidates went, in products.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Round {
+    pub committed: usize,
+    pub failed: usize,
+}
+
+/// The products whose candidates were never made, or were made from something else than now.
+pub(crate) async fn outdated_products(db: &Db) -> anyhow::Result<Vec<String>> {
+    store::outdated_products(db.pool(), RULES)
+        .await
+        .context("choosing the products failed")
+}
+
+/// Makes the candidates of every product that changed since they were made. A product that fails is
+/// tried again in the next round.
+pub async fn generate_outdated(generator: &mut Generator) -> anyhow::Result<Round> {
+    let products = outdated_products(&generator.db).await?;
+    tracing::info!(products = products.len(), "Making candidates");
+    let mut round = Round {
+        committed: 0,
+        failed: 0,
+    };
+    for product in &products {
+        match generate_candidates(generator, product).await {
+            GenerateOutcome::Committed => round.committed += 1,
+            GenerateOutcome::LoadFailed | GenerateOutcome::SaveFailed => round.failed += 1,
+        }
+    }
+    let (made, without_candidates) = store::counts(generator.db.pool())
+        .await
+        .context("counting the candidates failed")?;
+    tracing::info!(
+        committed = round.committed,
+        failed = round.failed,
+        made,
+        without_candidates,
+        "Made candidates"
+    );
+    Ok(round)
+}
+
 #[cfg(test)]
+// Many examples read their values only in the proof.
+#[allow(unused_variables, dead_code)]
 mod spots {
     use super::*;
     use rainbowshoes_domain::candidate::{Field, TermKind};

@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH in_scope AS (\n               SELECT id FROM characters WHERE work_id = ANY($1::text[]::uuid[])\n               UNION\n               SELECT character_id FROM character_works WHERE work_id = ANY($1::text[]::uuid[])\n           ), known AS (\n               SELECT c.* FROM characters c JOIN in_scope USING (id)\n           )\n           SELECT 'full_name' AS \"kind!\", id::text AS \"subject!\", name AS \"term!\" FROM known\n           UNION ALL\n           SELECT 'given_name', id::text, given_name FROM known WHERE given_name IS NOT NULL\n           UNION ALL\n           SELECT 'family_name', id::text, family_name FROM known WHERE family_name IS NOT NULL\n           UNION ALL\n           SELECT 'alias', a.character_id::text, a.name\n           FROM character_aliases a JOIN in_scope ON in_scope.id = a.character_id\n           UNION ALL\n           SELECT 'group', id::text, name FROM character_groups\n           WHERE work_id = ANY($1::text[]::uuid[])",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "subject!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "term!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "0d2c5016d7288f2eda6d5a92c3072a6f7aba943f6bd714dec091be077f248831"
+}

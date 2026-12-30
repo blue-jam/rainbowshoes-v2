@@ -1,6 +1,8 @@
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{bail, ensure};
+use anyhow::{Context, bail, ensure};
+use rainbowshoes_app::candidates::{Generator, generate_outdated};
 use rainbowshoes_app::config::WorkerConfig;
 use rainbowshoes_app::crawl::{CrawlOutcome, Crawler, Shop, crawl_next, run_crawl};
 use rainbowshoes_app::db::{Db, ping};
@@ -21,6 +23,8 @@ const PAUSE: Duration = Duration::from_secs(1);
 /// How often the crawler looks for a page that is due. The pace of the requests is the
 /// client's to keep (shops/client.rs).
 const CRAWL_TICK: Duration = Duration::from_secs(5);
+/// How often the worker looks for products whose candidates are out of date.
+const CANDIDATES_EVERY: Duration = Duration::from_secs(10 * 60);
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
@@ -35,13 +39,17 @@ async fn main() -> anyhow::Result<()> {
         sources.dump = dump;
     }
     match arguments[..] {
-        [] => run(db, sources, config.crawl_amnibus).await,
+        [] => run(db, sources, config.crawl_amnibus, config.sudachi_dictionary).await,
         ["import-masters"] => import_once(db, sources).await,
         ["crawl-arrivals"] => crawl_once(db).await,
         ["resume-crawl"] => resume_crawl(db).await,
         ["retry-details"] => retry_details(db).await,
+        ["generate-candidates"] => generate_once(db, config.sudachi_dictionary).await,
         _ => {
-            bail!("usage: worker [import-masters | crawl-arrivals | resume-crawl | retry-details]")
+            bail!(
+                "usage: worker [import-masters | crawl-arrivals | resume-crawl | retry-details | \
+                 generate-candidates]"
+            )
         }
     }
 }
@@ -101,6 +109,43 @@ async fn retry_details(db: Db) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `worker generate-candidates`: makes the candidates that are out of date at once, exiting with
+/// an error unless all were saved.
+async fn generate_once(db: Db, dictionary: Option<PathBuf>) -> anyhow::Result<()> {
+    let dictionary = dictionary.context("SUDACHI_DICTIONARY is required")?;
+    db.migrate().await?;
+    let mut generator = Generator::new(db, &dictionary)?;
+    tokio::select! {
+        () = runtime::shutdown_signal() => bail!("making the candidates was interrupted"),
+        round = generate_outdated(&mut generator) => {
+            let failed = round?.failed;
+            ensure!(failed == 0, "{failed} products failed; see the log above");
+            Ok(())
+        }
+    }
+}
+
+/// Makes the candidates that are out of date, again and again.
+async fn candidates_loop(db: Db, dictionary: PathBuf) {
+    let mut interval = tokio::time::interval(CANDIDATES_EVERY);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        if let Err(error) = generate_round(db.clone(), &dictionary).await {
+            tracing::warn!(error = %format!("{error:#}"), "Making candidates failed");
+        }
+    }
+}
+
+/// One round. The dictionary and the names take hundreds of megabytes, so they are held only while
+/// there is something to do.
+async fn generate_round(db: Db, dictionary: &Path) -> anyhow::Result<()> {
+    if db.outdated_candidates().await? > 0 {
+        generate_outdated(&mut Generator::new(db, dictionary)?).await?;
+    }
+    Ok(())
+}
+
 /// Reads one page after another, as they become due.
 async fn crawl_loop(db: Db) {
     let mut crawler = match Crawler::new(db.clone(), Shop::amnibus()) {
@@ -120,8 +165,14 @@ async fn crawl_loop(db: Db) {
     }
 }
 
-/// Keeps the heartbeat, imports the masters when they are due and crawls the shop.
-async fn run(db: Db, sources: Sources, crawl_amnibus: bool) -> anyhow::Result<()> {
+/// Keeps the heartbeat, imports the masters when they are due, crawls the shop and makes
+/// candidates.
+async fn run(
+    db: Db,
+    sources: Sources,
+    crawl_amnibus: bool,
+    dictionary: Option<PathBuf>,
+) -> anyhow::Result<()> {
     tracing::info!("Worker started");
     let shutdown = runtime::shutdown_signal();
     tokio::pin!(shutdown);
@@ -131,6 +182,13 @@ async fn run(db: Db, sources: Sources, crawl_amnibus: bool) -> anyhow::Result<()
     let mut import: Option<JoinHandle<Option<bool>>> = None;
     tracing::info!(crawl_amnibus, "Crawling is configured");
     let mut crawl = crawl_amnibus.then(|| tokio::spawn(crawl_loop(db.clone())));
+    tracing::info!(
+        candidates = dictionary.is_some(),
+        "Making candidates is configured"
+    );
+    let candidates_task =
+        |dictionary: &PathBuf| tokio::spawn(candidates_loop(db.clone(), dictionary.clone()));
+    let mut candidates = dictionary.as_ref().map(candidates_task);
     loop {
         tokio::select! {
             () = &mut shutdown => {
@@ -139,6 +197,9 @@ async fn run(db: Db, sources: Sources, crawl_amnibus: bool) -> anyhow::Result<()
                     task.abort();
                 }
                 if let Some(task) = crawl {
+                    task.abort();
+                }
+                if let Some(task) = candidates {
                     task.abort();
                 }
                 return Ok(());
@@ -155,6 +216,10 @@ async fn run(db: Db, sources: Sources, crawl_amnibus: bool) -> anyhow::Result<()
         if let Some(task) = crawl.as_mut().filter(|task| task.is_finished()) {
             tracing::error!("The crawl stopped; starting it again");
             *task = tokio::spawn(crawl_loop(db.clone()));
+        }
+        if candidates.as_ref().is_some_and(JoinHandle::is_finished) {
+            tracing::error!("Making candidates stopped; starting it again");
+            candidates = dictionary.as_ref().map(candidates_task);
         }
         if let Some(task) = import.take_if(|task| task.is_finished()) {
             // A task that panicked counts as a failure; the panic is already on stderr.
