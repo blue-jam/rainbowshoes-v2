@@ -43,11 +43,12 @@ flowchart LR
 - **独立レビューは未合格。** 2026-12-30、5回(上限)で両方の承認がそろいませんでした。5回目は Claude が承認、GPT(`gpt-6.2-sol`、この回だけ利用者が許可)が不承認です。Gemini は3回目で承認し、4回目は利用枠の超過で結論がありません。
 - **未合格のまま計画書にする。** **Answer:** 2026-12-30、利用者「Aでいきましょう」。5回目の指摘のうち、直せるもの(作品の候補、コメント、日付の変わり目)を直し、残りは「証明せず、テストで確かめる」と書きます。直した版はレビューしていません。
 - **優先順。** **Answer:** 2026-12-30、利用者「はい、その内容で仕様を書いてください」(新着、詳細、作品の順で、枠を共有)。
-- **仮定:** まだ試していない商品を先にし、次に新しい順。試す回数に上限はありません(未決定)。
+- **回数の上限。** **Answer:** 2026-12-30、利用者「5回で諦めることにして証明をやってほしい」。
+- **仮定:** まだ試していない商品を先にし、次に新しい順。
 
 # Entrypoints
 
-## 1. `次のページの選択` → [`choose_next_page`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L331)
+## 1. `次のページの選択` → [`choose_next_page`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L332)
 
 - **Description:** DB の記録を読み、今読むページを1つ選びます.
 
@@ -56,7 +57,7 @@ flowchart LR
 <details>
 <summary>Formal spec</summary>
 
-[`app/src/detail.rs:331-339`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L331-L339)
+[`app/src/detail.rs:332-340`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L332-L340)
 
 ```rust
 pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextPage)
@@ -70,7 +71,7 @@ pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextP
         ),
 ```
 
-[`domain/src/detail.rs:135-139`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L135-L139)
+[`domain/src/detail.rs:136-140`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L136-L140)
 
 ```rust
 pub fn next_read(day: ShopDay, limit: u32, detail_waiting: bool, work_waiting: bool) -> (next:
@@ -80,13 +81,14 @@ pub fn next_read(day: ShopDay, limit: u32, detail_waiting: bool, work_waiting: b
         the_next_read_follows_the_priority(day, limit, detail_waiting, work_waiting, next),
 ```
 
-[`app/src/detail.rs:312-323`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L312-L323)
+[`app/src/detail.rs:312-324`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L312-L324)
 
 ```rust
 // TRUSTED: planning stub. To be: reads whether the shop is stopped, today's requests and hour
 // (JST), whether the new arrivals are due (no run of the new arrivals
 // started within the hour, whatever its outcome; runs that read a product's page don't count), the
-// product to read (no saved text, not tried today; untried ones first, then the newest), and the
+// product to read (no saved text, fewer than 5 tries, not tried today; untried ones first, then
+// the newest), and the
 // work's listing that is due (one under way first, then one not visited for 24 hours, the one
 // visited longest ago first). `None` when
 // a query fails. The `ensures` states none of this; tests on PostgreSQL check it.
@@ -114,7 +116,7 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/detail.rs:331-339`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L331-L339)
+[`app/src/detail.rs:332-340`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L332-L340)
 
 ```rust
 pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextPage)
@@ -128,7 +130,7 @@ pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextP
         ),
 ```
 
-[`app/src/detail.rs:298-310`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L298-L310)
+[`app/src/detail.rs:298-310`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L298-L310)
 
 ```rust
 /// CRAWL-4: 記録を1回読み、読めた内容から優先順で次のページを選ぶ。読めなければ何も選ばない。
@@ -146,7 +148,7 @@ pub open spec fn the_choice_follows_the_records(
 }
 ```
 
-[`app/src/detail.rs:267-287`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L267-L287)
+[`app/src/detail.rs:267-287`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L267-L287)
 
 ```rust
 /// The page chosen is the one the priority picks from what was read.
@@ -172,7 +174,7 @@ pub open spec fn the_page_chosen_follows(
 }
 ```
 
-[`app/src/detail.rs:262-265`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L262-L265)
+[`app/src/detail.rs:262-265`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L262-L265)
 
 ```rust
 /// A work's listing waits. The new arrivals named as a work's listing don't count.
@@ -181,7 +183,7 @@ pub open spec fn a_works_listing_waits(work: Option<Target>) -> bool {
 }
 ```
 
-[`app/src/detail.rs:289-296`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L289-L296)
+[`app/src/detail.rs:289-296`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L289-L296)
 
 ```rust
 /// The read was recorded with what it returned.
@@ -259,7 +261,7 @@ flowchart TD
 
 **Formal spec**
 
-[`app/src/detail.rs:331-339`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L331-L339)
+[`app/src/detail.rs:332-340`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L332-L340)
 
 ```rust
 pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextPage)
@@ -272,7 +274,7 @@ pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextP
         ),
 ```
 
-[`domain/src/detail.rs:135-139`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L135-L139)
+[`domain/src/detail.rs:136-140`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L136-L140)
 
 ```rust
 pub fn next_read(day: ShopDay, limit: u32, detail_waiting: bool, work_waiting: bool) -> (next:
@@ -282,7 +284,7 @@ pub fn next_read(day: ShopDay, limit: u32, detail_waiting: bool, work_waiting: b
         the_next_read_follows_the_priority(day, limit, detail_waiting, work_waiting, next),
 ```
 
-[`domain/src/detail.rs:109-119`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L109-L119)
+[`domain/src/detail.rs:109-119`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L109-L119)
 
 ```rust
 /// CRAWL-4: 停止中か1日の上限に達したら何も読まない。新着の一覧、詳細ページ、作品ごとの
@@ -298,7 +300,7 @@ pub open spec fn the_next_read_follows_the_priority(
 }
 ```
 
-[`domain/src/detail.rs:89-107`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L89-L107)
+[`domain/src/detail.rs:89-107`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L89-L107)
 
 ```rust
 /// The page the priority picks.
@@ -322,7 +324,7 @@ pub open spec fn the_next_read_of(
 }
 ```
 
-[`domain/src/detail.rs:84-87`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L84-L87)
+[`domain/src/detail.rs:84-87`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L84-L87)
 
 ```rust
 /// Today's requests left exceed those kept for the new arrivals: one an hour and the spare.
@@ -331,7 +333,7 @@ pub open spec fn there_is_room_for_others(day: ShopDay, limit: u32) -> bool {
 }
 ```
 
-[`domain/src/detail.rs:66-69`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L66-L69)
+[`domain/src/detail.rs:66-69`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L66-L69)
 
 ```rust
 /// The requests of the day kept back besides one for each hour left.
@@ -340,7 +342,7 @@ pub open spec fn spare_requests() -> int {
 }
 ```
 
-[`domain/src/detail.rs:71-82`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L71-L82)
+[`domain/src/detail.rs:71-82`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L71-L82)
 
 ```rust
 /// What the shop's records say at the moment of choosing.
@@ -429,17 +431,16 @@ flowchart LR
 
 **Caption:** 読み取りの SQL は信頼する部分です。テストで確かめます。
 
-Still open: 読めない商品を何回で諦めるかは未決定です。今の案は上限なしです。404 が140件ほどあると、1件につき10分待つので再試行だけで1日が終わり、作品の一覧が進まなくなる計算です。
-
 **Formal spec**
 
-[`app/src/detail.rs:312-323`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L312-L323)
+[`app/src/detail.rs:312-324`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L312-L324)
 
 ```rust
 // TRUSTED: planning stub. To be: reads whether the shop is stopped, today's requests and hour
 // (JST), whether the new arrivals are due (no run of the new arrivals
 // started within the hour, whatever its outcome; runs that read a product's page don't count), the
-// product to read (no saved text, not tried today; untried ones first, then the newest), and the
+// product to read (no saved text, fewer than 5 tries, not tried today; untried ones first, then
+// the newest), and the
 // work's listing that is due (one under way first, then one not visited for 24 hours, the one
 // visited longest ago first). `None` when
 // a query fails. The `ensures` states none of this; tests on PostgreSQL check it.
@@ -450,7 +451,7 @@ pub async fn read_waiting(crawler: &mut Crawler) -> (read: Option<Waiting>)
         the_records_were_read(old(crawler).choice_reads(), final(crawler).choice_reads(), read),
 ```
 
-[`app/src/detail.rs:289-296`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L289-L296)
+[`app/src/detail.rs:289-296`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L289-L296)
 
 ```rust
 /// The read was recorded with what it returned.
@@ -464,6 +465,20 @@ pub open spec fn the_records_were_read(
 ```
 
 **Tests**
+
+<details>
+<summary>Scenario: 5回失敗した商品は選ばず、戻すと選ぶ</summary>
+
+```gherkin
+@integration @planned
+Scenario: 5回失敗した商品は選ばず、戻すと選ぶ
+  Given 4回失敗した商品と、5回失敗した商品
+  When  次の商品を読み、その後 `worker retry-details` を実行する
+  Then  4回の商品は選び、5回の商品は選ばない
+  And   戻した後は5回の商品も選ぶ
+```
+
+</details>
 
 <details>
 <summary>Scenario: 失敗した商品は翌日以降に試し、まだ試していない商品を先にする</summary>
@@ -521,6 +536,10 @@ Shared vocabulary for humans and agents.
 **次のページの選択**:
 今読むページを1つ決めること。
 _Avoid_: スケジューリング
+
+**諦めた商品**:
+5回読めなかった商品。戻すまで読まない。
+_Avoid_: 失敗商品
 
 **新着の分**:
 今日の残りの時間ごとに1回と予備の2回。
@@ -580,6 +599,6 @@ _Avoid_: SPOT
 ## Trusted Computing Base
 
 **read_waiting** *(assumed)*:
-DB から、停止、回数、待っているページを読みます。 → [`read_waiting`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L320)
+DB から、停止、回数、待っているページを読みます。 → [`read_waiting`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L321)
 
 </details>

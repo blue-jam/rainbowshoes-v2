@@ -26,7 +26,7 @@ flowchart LR
 
 **保存するもの:** 商品ページの説明の欄の文章全体です。本文、仕様、特典、注意書きを含みます。
 
-**読むタイミング:** 商品ごとに、保存できるまで読みます。失敗した商品は翌日以降にもう一度試します。
+**読むタイミング:** 商品ごとに、保存できるまで読みます。失敗した商品は翌日以降にもう一度試し、5回読めなければ諦めます。諦めた商品は `worker retry-details` で戻せます。
 
 **今の状態:** 契約とテスト例だけがあり、本体は未実装です。何も証明していません(テスト例は契約だけから確かめています)。
 
@@ -48,11 +48,12 @@ flowchart LR
 - **独立レビューは未合格。** 2026-12-30、5回(上限)で両方の承認がそろいませんでした。5回目は Claude が承認、GPT(`gpt-6.2-sol`、この回だけ利用者が許可)が不承認です。Gemini は3回目で承認し、4回目は利用枠の超過で結論がありません。
 - **未合格のまま計画書にする。** **Answer:** 2026-12-30、利用者「Aでいきましょう」。5回目の指摘のうち、直せるもの(作品の候補、コメント、日付の変わり目)を直し、残りは「証明せず、テストで確かめる」と書きます。直した版はレビューしていません。
 - **仕様の範囲。** **Answer:** 2026-12-30、利用者「はい、その内容で仕様を書いてください」(文章を保存、画像は取らない、1回だけ読み失敗は翌日以降、枠を共有し新着・詳細・作品の順、PR は分ける)。
-- **仮定:** 試す回数に上限はありません。未決定の扱いは[次のページの選択の計画](m2-next-page.md)に書いています。
+- **意図の確認と回数の上限。** **Answer:** 2026-12-30、利用者「5回で諦めることにして証明をやってほしい」。5回読めなかった商品は、それ以上読みません。諦めた商品は `worker retry-details` で戻せます。
+- **証明の指示。** 独立レビューが未合格のため状態は draft ですが、利用者は未合格を知ったうえで証明を指示しました(同じ回答)。
 
 # Entrypoints
 
-## 1. `詳細の取得` → [`crawl_detail`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L224)
+## 1. `詳細の取得` → [`crawl_detail`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L224)
 
 - **Description:** 頼まれた商品の詳細ページを読み、その商品の文章を保存します.
 
@@ -61,7 +62,7 @@ flowchart LR
 <details>
 <summary>Formal spec</summary>
 
-[`app/src/detail.rs:224-234`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L224-L234)
+[`app/src/detail.rs:224-234`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L224-L234)
 
 ```rust
 pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: DetailOutcome)
@@ -77,7 +78,7 @@ pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: 
         ),
 ```
 
-[`domain/src/detail.rs:121-126`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L121-L126)
+[`domain/src/detail.rs:121-126`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L121-L126)
 
 ```rust
 pub fn can_save_text(id: &str, text: &str) -> (answer: bool)
@@ -86,7 +87,7 @@ pub fn can_save_text(id: &str, text: &str) -> (answer: bool)
         the_answer_says_whether_the_text_can_be_saved(answer, id@, text@),
 ```
 
-[`app/src/detail.rs:151-171`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L151-L171)
+[`app/src/detail.rs:151-171`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L151-L171)
 
 ```rust
 // TRUSTED: planning stub. To be: asks for the page of this product only when the ID is digits,
@@ -112,7 +113,7 @@ pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Opt
         ),
 ```
 
-[`app/src/detail.rs:196-216`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L196-L216)
+[`app/src/detail.rs:196-216`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L196-L216)
 
 ```rust
 // TRUSTED: planning stub. To be: writes the page's text to the one `amnibus` offer of this product
@@ -157,7 +158,7 @@ flowchart TD
 
 **Formal spec**
 
-[`app/src/detail.rs:224-234`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L224-L234)
+[`app/src/detail.rs:224-234`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L224-L234)
 
 ```rust
 pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: DetailOutcome)
@@ -171,7 +172,7 @@ pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: 
         ),
 ```
 
-[`app/src/detail.rs:87-100`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L87-L100)
+[`app/src/detail.rs:87-100`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L87-L100)
 
 ```rust
 /// CRAWL-2: ページを読めないか、別の商品のページか、文章を保存できなければ何も保存しない。
@@ -190,7 +191,7 @@ pub open spec fn the_detail_outcome_reports_the_steps_that_ran(
 }
 ```
 
-[`app/src/detail.rs:60-85`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L60-L85)
+[`app/src/detail.rs:60-85`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L60-L85)
 
 ```rust
 /// The outside steps each outcome stands for, `asked` being the product whose page was wanted.
@@ -293,7 +294,7 @@ flowchart TD
 
 **Formal spec**
 
-[`app/src/detail.rs:224-234`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L224-L234)
+[`app/src/detail.rs:224-234`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L224-L234)
 
 ```rust
 pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: DetailOutcome)
@@ -307,7 +308,7 @@ pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: 
         ),
 ```
 
-[`domain/src/detail.rs:123-126`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L123-L126)
+[`domain/src/detail.rs:123-126`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L123-L126)
 
 ```rust
 pub fn can_save_text(id: &str, text: &str) -> (answer: bool)
@@ -316,7 +317,7 @@ pub fn can_save_text(id: &str, text: &str) -> (answer: bool)
         the_answer_says_whether_the_text_can_be_saved(answer, id@, text@),
 ```
 
-[`domain/src/detail.rs:48-55`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L48-L55)
+[`domain/src/detail.rs:48-55`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L48-L55)
 
 ```rust
 /// The answer says whether the text can be saved.
@@ -329,7 +330,7 @@ pub open spec fn the_answer_says_whether_the_text_can_be_saved(
 }
 ```
 
-[`domain/src/detail.rs:40-46`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L40-L46)
+[`domain/src/detail.rs:40-46`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L40-L46)
 
 ```rust
 /// CRAWL-3: 商品 ID があり、文章が2万字以下で、空白でない文字を含み、NUL を含まなければ保存できる。
@@ -341,7 +342,7 @@ pub open spec fn the_text_can_be_saved(id: Seq<char>, text: Seq<char>) -> bool {
 }
 ```
 
-[`domain/src/detail.rs:10-13`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L10-L13)
+[`domain/src/detail.rs:10-13`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L10-L13)
 
 ```rust
 /// The longest text about a product that is saved, in characters.
@@ -350,7 +351,7 @@ pub open spec fn longest_text() -> nat {
 }
 ```
 
-[`domain/src/detail.rs:15-28`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L15-L28)
+[`domain/src/detail.rs:15-28`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L15-L28)
 
 ```rust
 /// Unicode's White_Space. Other characters that show nothing count as text.
@@ -369,7 +370,7 @@ pub open spec fn is_blank(c: char) -> bool {
 }
 ```
 
-[`domain/src/detail.rs:30-33`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L30-L33)
+[`domain/src/detail.rs:30-33`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L30-L33)
 
 ```rust
 /// Some character of the text is not blank.
@@ -378,7 +379,7 @@ pub open spec fn has_something_to_read(text: Seq<char>) -> bool {
 }
 ```
 
-[`domain/src/detail.rs:35-38`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/domain/src/detail.rs#L35-L38)
+[`domain/src/detail.rs:35-38`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L35-L38)
 
 ```rust
 /// The text holds no NUL, which the database can't store.
@@ -446,7 +447,7 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/detail.rs:224-234`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L224-L234)
+[`app/src/detail.rs:224-234`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L224-L234)
 
 ```rust
 pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: DetailOutcome)
@@ -460,7 +461,7 @@ pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: 
         ),
 ```
 
-[`app/src/detail.rs:87-100`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L87-L100)
+[`app/src/detail.rs:87-100`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L87-L100)
 
 ```rust
 /// CRAWL-2: ページを読めないか、別の商品のページか、文章を保存できなければ何も保存しない。
@@ -479,7 +480,7 @@ pub open spec fn the_detail_outcome_reports_the_steps_that_ran(
 }
 ```
 
-[`app/src/detail.rs:60-85`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L60-L85)
+[`app/src/detail.rs:60-85`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L60-L85)
 
 ```rust
 /// The outside steps each outcome stands for, `asked` being the product whose page was wanted.
@@ -510,7 +511,7 @@ pub open spec fn the_detail_steps_of_the_outcome(
 }
 ```
 
-[`app/src/detail.rs:102-110`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L102-L110)
+[`app/src/detail.rs:102-110`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L102-L110)
 
 ```rust
 /// The page shows the product asked for, and its text can be saved.
@@ -597,7 +598,7 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/detail.rs:151-171`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L151-L171)
+[`app/src/detail.rs:151-171`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L151-L171)
 
 ```rust
 // TRUSTED: planning stub. To be: asks for the page of this product only when the ID is digits,
@@ -623,7 +624,7 @@ pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Opt
         ),
 ```
 
-[`app/src/detail.rs:112-128`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L112-L128)
+[`app/src/detail.rs:112-128`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L112-L128)
 
 ```rust
 /// The fetch was recorded with the product asked for and what the page shows.
@@ -705,7 +706,7 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/detail.rs:196-216`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L196-L216)
+[`app/src/detail.rs:196-216`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L196-L216)
 
 ```rust
 // TRUSTED: planning stub. To be: writes the page's text to the one `amnibus` offer of this product
@@ -731,7 +732,7 @@ pub async fn save_detail(crawler: &mut Crawler, product_id: &str, page: &DetailP
         ),
 ```
 
-[`app/src/detail.rs:130-139`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L130-L139)
+[`app/src/detail.rs:130-139`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L130-L139)
 
 ```rust
 /// The save was recorded with what it wrote and whether it was committed.
@@ -846,15 +847,15 @@ _Avoid_: SPOT
 ## Trusted Computing Base
 
 **fetch_detail** *(assumed)*:
-robots.txt、間隔、上限を守って1ページを取得し、読めたときだけ返します。 → [`fetch_detail`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L163)
+robots.txt、間隔、上限を守って1ページを取得し、読めたときだけ返します。 → [`fetch_detail`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L163)
 
 **shown_id** *(assumed)*:
-ページの商品 ID を写します。 → [`shown_id`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L178)
+ページの商品 ID を写します。 → [`shown_id`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L178)
 
 **page_text** *(assumed)*:
-ページの文章を写します。 → [`page_text`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L188)
+ページの文章を写します。 → [`page_text`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L188)
 
 **save_detail** *(assumed)*:
-文章を1件に書き、コミットを確かめてから成功を返します。 → [`save_detail`](https://github.com/blue-jam/rainbowshoes-v2/blob/b092c927ba77c1cedf396c450e2ed00093c4be06/crates/app/src/detail.rs#L204)
+文章を1件に書き、コミットを確かめてから成功を返します。 → [`save_detail`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L204)
 
 </details>
