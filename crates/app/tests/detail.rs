@@ -541,6 +541,15 @@ fn each_block_element_ends_its_line() {
             "特典\nカード",
         ),
         ("前<noscript><p>隠す</p></noscript>後", "前後"),
+        ("前<iframe><p>隠す</p></iframe>後", "前後"),
+        (
+            "一<h3>二</h3>三<section>四</section>五",
+            "一\n二\n三\n四\n五",
+        ),
+        (
+            "<dl><dt>一</dt>二</dl><table><tr>三</tr>四</table>",
+            "一\n二\n三\n四",
+        ),
         ("一</div><div class=\"detailNote\">二つ目", "一"),
     ] {
         let detail = amnibus::product_page(&page("1", note)).unwrap();
@@ -673,4 +682,95 @@ async fn the_loop_reads_the_work_under_way_first(pool: PgPool) {
     ));
     crawl_next(&mut crawler).await.unwrap();
     assert_eq!(asked(&world), ["/robots.txt", "/products/title/8?page=2"]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_stopped_shop_has_no_page_chosen(pool: PgPool) {
+    offer(&pool, "1", 0).await;
+    set(&pool, "UPDATE crawl_sites SET stopped_at = now()").await;
+    let mut crawler = crawler(&pool, "http://127.0.0.1:9");
+    assert!(matches!(
+        choose_next_page(&mut crawler, 1_000).await,
+        NextPage::Nothing
+    ));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_try_is_counted_before_the_page_is_read(pool: PgPool) {
+    offer(&pool, "1", 0).await;
+    let _attempt = store::record_try(&pool, "amnibus", "1").await.unwrap();
+    assert_eq!(record(&pool, "1").await, (None, 1, Some(0)));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_product_put_back_while_its_page_is_read_stays_put_back(pool: PgPool) {
+    offer(&pool, "1", 0).await;
+    set(&pool, "UPDATE offers SET detail_tries = 4").await;
+    for asked in [true, false] {
+        let attempt = store::record_try(&pool, "amnibus", "1").await.unwrap();
+        set(&pool, "UPDATE offers SET detail_tries = 5").await;
+        assert_eq!(store::retry_details(&pool, "amnibus").await.unwrap(), 1);
+        store::record_try_end(&pool, attempt, "amnibus", "1", "fetch_failed", asked)
+            .await
+            .unwrap();
+        let (_, tries, day) = record(&pool, "1").await;
+        assert_eq!(tries, 0, "{asked}");
+        // Asked for: the day stays cleared. Not asked for: the day before the try comes back.
+        assert_eq!(day.is_none(), asked, "{asked}");
+        set(
+            &pool,
+            "UPDATE offers SET detail_tries = 4, detail_tried_on = CURRENT_DATE - 3",
+        )
+        .await;
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn nothing_is_recorded_while_robots_txt_cannot_be_read(pool: PgPool) {
+    let (world, base) = serve().await;
+    offer(&pool, "1", 0).await;
+    put(&world, "/robots.txt", StatusCode::INTERNAL_SERVER_ERROR, "");
+    assert!(matches!(
+        run(&mut crawler(&pool, &base), "1").await,
+        DetailOutcome::FetchFailed
+    ));
+    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM crawl_runs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(runs, 0);
+    assert_eq!(record(&pool, "1").await, (None, 0, None));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn failed_products_are_taken_newest_first_whatever_their_tries(pool: PgPool) {
+    arrivals_read(&pool).await;
+    offer(&pool, "1", 5).await;
+    offer(&pool, "2", 0).await;
+    set(
+        &pool,
+        "UPDATE offers SET detail_tries = CASE site_product_id WHEN '1' THEN 1 ELSE 3 END,
+             detail_tried_on = (now() AT TIME ZONE 'Asia/Tokyo')::date - 1",
+    )
+    .await;
+    assert_eq!(chosen(&pool).await.as_deref(), Some("2"));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_work_visited_longest_ago_comes_first(pool: PgPool) {
+    arrivals_read(&pool).await;
+    set(
+        &pool,
+        "INSERT INTO site_works (site, title_ids, title, cycle_started_at)
+         VALUES ('amnibus', '1', '星', now() - interval '2 days'),
+                ('amnibus', '2', '月', now() - interval '3 days')",
+    )
+    .await;
+    let mut crawler = crawler(&pool, "http://127.0.0.1:9");
+    let NextPage::Work(Target::Work { title_ids, .. }) =
+        choose_next_page(&mut crawler, 1_000).await
+    else {
+        panic!("no work was chosen");
+    };
+    assert_eq!(title_ids, "2");
 }

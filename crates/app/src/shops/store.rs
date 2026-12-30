@@ -260,9 +260,10 @@ pub async fn record_try_end(
     .execute(&mut *transaction)
     .await?;
     if asked {
+        // A product put back while its page was read stays put back.
         sqlx::query!(
             "UPDATE offers SET detail_tried_on = (now() AT TIME ZONE 'Asia/Tokyo')::date
-             WHERE site = $1 AND site_product_id = $2",
+             WHERE site = $1 AND site_product_id = $2 AND detail_tries > 0",
             site,
             product_id,
         )

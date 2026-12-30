@@ -181,7 +181,7 @@ pub fn product_page(html: &str) -> anyhow::Result<Detail> {
                     ensure!(!id.is_empty(), "og:url names no product");
                     product_id = Some(digits(id)?);
                 }
-                if matches!(name, b"script" | b"style" | b"noscript") {
+                if is_not_shown(name) {
                     in_code = true;
                 }
                 if name == b"div" {
@@ -213,7 +213,7 @@ pub fn product_page(html: &str) -> anyhow::Result<Detail> {
             }
             Token::EndTag(tag) => {
                 let name = tag.name.as_slice();
-                if matches!(name, b"script" | b"style" | b"noscript") {
+                if is_not_shown(name) {
                     in_code = false;
                 }
                 if in_note > 0 && company.is_none() {
@@ -245,6 +245,14 @@ pub fn product_page(html: &str) -> anyhow::Result<Detail> {
         product_id,
         text: lines.join("\n"),
     })
+}
+
+/// Whether a browser with scripts shows none of what the element holds.
+fn is_not_shown(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"script" | b"style" | b"noscript" | b"template" | b"iframe"
+    )
 }
 
 /// What the start or the end of an element puts between two texts.

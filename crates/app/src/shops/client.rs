@@ -111,11 +111,12 @@ impl ShopClient {
     /// asked for, so that what a caller records next is followed by the request at once. `false`
     /// when nothing can be asked now.
     pub async fn ready(&mut self) -> anyhow::Result<bool> {
-        if let Err(error) = self.robots().await {
-            tracing::warn!(site = self.site, error = %format!("{error:#}"), "Reading robots.txt failed");
-            return Ok(false);
-        }
         loop {
+            // Read again when it runs out during the wait: the page is then asked for at once.
+            if let Err(error) = self.robots().await {
+                tracing::warn!(site = self.site, error = %format!("{error:#}"), "Reading robots.txt failed");
+                return Ok(false);
+            }
             let due = store::due_in(&self.pool, self.site, self.limit)
                 .await
                 .context("asking when the shop is due failed")?;
