@@ -155,9 +155,10 @@ pub open spec fn is_the_pages_text(text: Seq<char>, page: DetailPage) -> bool {
 // for a person, stops the crawl. It returns a page only when the response arrived, the page names
 // its product's digits in `og:url` and holds the block of the description. The text is that whole
 // block but the company's logo, with the notes, one line to each block element. On `None` the
-// client's `deferred` is true only when the shop could not be asked (its interval, the day's
-// limit or a stop); a path robots.txt forbids and an ID that is not digits leave it false, so
-// they count as tries. The `ensures` states none of this; tests against a stand-in shop check it.
+// client's `deferred` is true when the reading ended before the page itself was asked for
+// (robots.txt could not be read, no turn could be claimed, the day's limit or a stop). It is false
+// for a path robots.txt forbids and for an ID that is not digits, whatever it was before, so those
+// count as tries. The `ensures` states none of this; tests against a stand-in shop check it.
 #[verifier::external_body]
 pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Option<DetailPage>)
     ensures
@@ -176,6 +177,7 @@ pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Opt
 #[verifier::external_body]
 pub fn shown_id(page: &DetailPage) -> (id: String)
     ensures
+        // ページが表示している商品 ID をそのまま返す
         is_the_shown_id(id@, *page),
 {
     unimplemented!()
@@ -185,14 +187,16 @@ pub fn shown_id(page: &DetailPage) -> (id: String)
 #[verifier::external_body]
 pub fn page_text(page: &DetailPage) -> (text: String)
     ensures
+        // ページの文章をそのまま返す
         is_the_pages_text(text@, *page),
 {
     unimplemented!()
 }
 
 // TRUSTED: planning stub. To be: writes the page's text to the one `amnibus` offer of this product
-// that has no text yet, and changes no other column (the caller records the try and its day
-// before the fetch); returns
+// that has no text yet, and changes no other column. The caller records the try and its day
+// before the fetch, sets the day again after a page that was asked for (a turn may come after
+// midnight), and takes both back when `deferred`. It returns
 // true only when exactly that row was written and the commit was confirmed. After a lost answer to
 // COMMIT the text may be saved although it returns false. The `ensures` states none of this; tests
 // on PostgreSQL check it.
@@ -255,6 +259,11 @@ impl Crawler {
     pub uninterp spec fn choice_reads(&self) -> Seq<Option<Waiting>>;
 }
 
+/// A work's listing waits. The new arrivals named as a work's listing don't count.
+pub open spec fn a_works_listing_waits(work: Option<Target>) -> bool {
+    work is Some && work->0 is Work
+}
+
 /// The page chosen is the one the priority picks from what was read.
 pub open spec fn the_page_chosen_follows(
     read: Option<Waiting>,
@@ -267,7 +276,7 @@ pub open spec fn the_page_chosen_follows(
             waiting.day,
             limit,
             waiting.detail is Some,
-            waiting.work is Some,
+            a_works_listing_waits(waiting.work),
         ) {
             NextRead::NewArrivals => NextPage::NewArrivals,
             NextRead::Detail => NextPage::Detail(waiting.detail->0),
@@ -301,8 +310,8 @@ pub open spec fn the_choice_follows_the_records(
 }
 
 // TRUSTED: planning stub. To be: reads whether the shop is stopped, today's requests and hour
-// (JST), whether the new arrivals are due (not read for an hour; runs that read a product's page
-// don't count), the
+// (JST), whether the new arrivals are due (no run of the new arrivals
+// started within the hour, whatever its outcome; runs that read a product's page don't count), the
 // product to read (no saved text, not tried today; untried ones first, then the newest), and the
 // work's listing that is due (one under way first, then one not visited for 24 hours, the one
 // visited longest ago first). `None` when
@@ -519,6 +528,10 @@ mod spots {
         }
     }
 
+    spec fn a_work(title_ids: String, title: String, page: u32) -> Target {
+        Target::Work { title_ids, title, page }
+    }
+
     spec fn reading(day: ShopDay, detail: Option<String>, work: Option<Target>) -> Option<Waiting> {
         Some(Waiting { day, detail, work })
     }
@@ -534,11 +547,21 @@ mod spots {
                 &&& !the_page_chosen_follows(read, 1000, NextPage::Nothing)
                 &&& !the_page_chosen_follows(read, 1000, NextPage::NewArrivals)
             } by {}
-            assert forall|target: Target| true implies {
-                let read = #[trigger] reading(day, None, Some(target));
-                &&& the_page_chosen_follows(read, 1000, NextPage::Work(target))
-                &&& !the_page_chosen_follows(read, 1000, NextPage::Nothing)
+            assert forall|title_ids: String, title: String, page: u32| true implies {
+                &&& the_page_chosen_follows(
+                    #[trigger] reading(day, None, Some(a_work(title_ids, title, page))),
+                    1000,
+                    NextPage::Work(a_work(title_ids, title, page)),
+                )
+                &&& !the_page_chosen_follows(
+                    reading(day, None, Some(a_work(title_ids, title, page))),
+                    1000,
+                    NextPage::Nothing,
+                )
             } by {}
+            let no_work = reading(day, None, Some(Target::NewArrivals));
+            assert(the_page_chosen_follows(no_work, 1000, NextPage::Nothing));
+            assert(!the_page_chosen_follows(no_work, 1000, NextPage::Work(Target::NewArrivals)));
             let due = ShopDay { arrivals_due: true, ..day };
             let read = Some(Waiting { day: due, detail: None, work: None });
             assert(the_page_chosen_follows(read, 1000, NextPage::NewArrivals));
