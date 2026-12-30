@@ -27,9 +27,9 @@ flowchart LR
 
 **変わること:** 今の `store::next_target` の選び方を置き換えます。`worker crawl-arrivals`(手動の1回の取得)は、この選択を通りません。
 
-**今の状態:** 契約とテスト例だけがあり、本体は未実装です。
+**今の状態:** 実装し、`choose_next_page` と `next_read` の本体を証明しました。巡回のループ(`crawl_next`)と記録を読む SQL は証明の対象外で、テストで確かめます。
 
-**影響:** 詳細ページが待っている間、作品ごとの一覧は読みません。作品の一覧の途中のページでも同じで、その間に一覧がずれると商品を取りこぼす可能性があります。
+**影響:** robots.txt が詳細ページを禁じると、要求せずに試行を数えるので、全商品を諦めるまで作品の一覧は読みません。詳細ページが待っている間、作品ごとの一覧は読みません。作品の一覧の途中のページでも同じで、その間に一覧がずれると商品を取りこぼす可能性があります。
 
 **保証しないこと**(テストで確かめる):
 
@@ -48,7 +48,7 @@ flowchart LR
 
 # Entrypoints
 
-## 1. `次のページの選択` → [`choose_next_page`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L332)
+## 1. `次のページの選択` → [`choose_next_page`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L405)
 
 - **Description:** DB の記録を読み、今読むページを1つ選びます.
 
@@ -57,7 +57,7 @@ flowchart LR
 <details>
 <summary>Formal spec</summary>
 
-[`app/src/detail.rs:332-340`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L332-L340)
+[`app/src/detail.rs:405-413`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L405-L413)
 
 ```rust
 pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextPage)
@@ -71,7 +71,7 @@ pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextP
         ),
 ```
 
-[`domain/src/detail.rs:136-140`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L136-L140)
+[`domain/src/detail.rs:165-169`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L165-L169)
 
 ```rust
 pub fn next_read(day: ShopDay, limit: u32, detail_waiting: bool, work_waiting: bool) -> (next:
@@ -81,17 +81,16 @@ pub fn next_read(day: ShopDay, limit: u32, detail_waiting: bool, work_waiting: b
         the_next_read_follows_the_priority(day, limit, detail_waiting, work_waiting, next),
 ```
 
-[`app/src/detail.rs:312-324`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L312-L324)
+[`app/src/detail.rs:382-393`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L382-L393)
 
 ```rust
-// TRUSTED: planning stub. To be: reads whether the shop is stopped, today's requests and hour
-// (JST), whether the new arrivals are due (no run of the new arrivals
-// started within the hour, whatever its outcome; runs that read a product's page don't count), the
-// product to read (no saved text, fewer than 5 tries, not tried today; untried ones first, then
-// the newest), and the
-// work's listing that is due (one under way first, then one not visited for 24 hours, the one
-// visited longest ago first). `None` when
-// a query fails. The `ensures` states none of this; tests on PostgreSQL check it.
+// TRUSTED: reads whether the shop is stopped, today's requests and hour (JST), whether the new
+// arrivals are due (no run of the new arrivals started within the hour, whatever its outcome; runs
+// that read a product's page don't count), the product to read (no saved text, fewer than 5 tries,
+// not tried today; untried ones first, then the newest), and the work's listing that is due (one
+// under way first, then one not visited for 24 hours, the one visited longest ago first)
+// (shops/store.rs). `None` when a query fails. The `ensures` states none of this; tests on
+// PostgreSQL check it (tests/crawl.rs, tests/detail.rs).
 #[verifier::external_body]
 pub async fn read_waiting(crawler: &mut Crawler) -> (read: Option<Waiting>)
     ensures
@@ -116,7 +115,7 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/detail.rs:332-340`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L332-L340)
+[`app/src/detail.rs:405-413`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L405-L413)
 
 ```rust
 pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextPage)
@@ -130,7 +129,7 @@ pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextP
         ),
 ```
 
-[`app/src/detail.rs:298-310`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L298-L310)
+[`app/src/detail.rs:368-380`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L368-L380)
 
 ```rust
 /// CRAWL-4: 記録を1回読み、読めた内容から優先順で次のページを選ぶ。読めなければ何も選ばない。
@@ -148,7 +147,7 @@ pub open spec fn the_choice_follows_the_records(
 }
 ```
 
-[`app/src/detail.rs:267-287`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L267-L287)
+[`app/src/detail.rs:337-357`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L337-L357)
 
 ```rust
 /// The page chosen is the one the priority picks from what was read.
@@ -174,7 +173,7 @@ pub open spec fn the_page_chosen_follows(
 }
 ```
 
-[`app/src/detail.rs:262-265`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L262-L265)
+[`app/src/detail.rs:332-335`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L332-L335)
 
 ```rust
 /// A work's listing waits. The new arrivals named as a work's listing don't count.
@@ -183,7 +182,7 @@ pub open spec fn a_works_listing_waits(work: Option<Target>) -> bool {
 }
 ```
 
-[`app/src/detail.rs:289-296`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L289-L296)
+[`app/src/detail.rs:359-366`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L359-L366)
 
 ```rust
 /// The read was recorded with what it returned.
@@ -261,7 +260,7 @@ flowchart TD
 
 **Formal spec**
 
-[`app/src/detail.rs:332-340`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L332-L340)
+[`app/src/detail.rs:405-413`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L405-L413)
 
 ```rust
 pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextPage)
@@ -274,7 +273,7 @@ pub async fn choose_next_page(crawler: &mut Crawler, limit: u32) -> (next: NextP
         ),
 ```
 
-[`domain/src/detail.rs:136-140`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L136-L140)
+[`domain/src/detail.rs:165-169`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L165-L169)
 
 ```rust
 pub fn next_read(day: ShopDay, limit: u32, detail_waiting: bool, work_waiting: bool) -> (next:
@@ -284,7 +283,7 @@ pub fn next_read(day: ShopDay, limit: u32, detail_waiting: bool, work_waiting: b
         the_next_read_follows_the_priority(day, limit, detail_waiting, work_waiting, next),
 ```
 
-[`domain/src/detail.rs:109-119`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L109-L119)
+[`domain/src/detail.rs:106-116`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L106-L116)
 
 ```rust
 /// CRAWL-4: 停止中か1日の上限に達したら何も読まない。新着の一覧、詳細ページ、作品ごとの
@@ -300,7 +299,7 @@ pub open spec fn the_next_read_follows_the_priority(
 }
 ```
 
-[`domain/src/detail.rs:89-107`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L89-L107)
+[`domain/src/detail.rs:86-104`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L86-L104)
 
 ```rust
 /// The page the priority picks.
@@ -324,7 +323,7 @@ pub open spec fn the_next_read_of(
 }
 ```
 
-[`domain/src/detail.rs:84-87`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L84-L87)
+[`domain/src/detail.rs:81-84`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L81-L84)
 
 ```rust
 /// Today's requests left exceed those kept for the new arrivals: one an hour and the spare.
@@ -333,7 +332,7 @@ pub open spec fn there_is_room_for_others(day: ShopDay, limit: u32) -> bool {
 }
 ```
 
-[`domain/src/detail.rs:66-69`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L66-L69)
+[`domain/src/detail.rs:63-66`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L63-L66)
 
 ```rust
 /// The requests of the day kept back besides one for each hour left.
@@ -342,7 +341,7 @@ pub open spec fn spare_requests() -> int {
 }
 ```
 
-[`domain/src/detail.rs:71-82`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L71-L82)
+[`domain/src/detail.rs:68-79`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L68-L79)
 
 ```rust
 /// What the shop's records say at the moment of choosing.
@@ -433,17 +432,16 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/detail.rs:312-324`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L312-L324)
+[`app/src/detail.rs:382-393`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L382-L393)
 
 ```rust
-// TRUSTED: planning stub. To be: reads whether the shop is stopped, today's requests and hour
-// (JST), whether the new arrivals are due (no run of the new arrivals
-// started within the hour, whatever its outcome; runs that read a product's page don't count), the
-// product to read (no saved text, fewer than 5 tries, not tried today; untried ones first, then
-// the newest), and the
-// work's listing that is due (one under way first, then one not visited for 24 hours, the one
-// visited longest ago first). `None` when
-// a query fails. The `ensures` states none of this; tests on PostgreSQL check it.
+// TRUSTED: reads whether the shop is stopped, today's requests and hour (JST), whether the new
+// arrivals are due (no run of the new arrivals started within the hour, whatever its outcome; runs
+// that read a product's page don't count), the product to read (no saved text, fewer than 5 tries,
+// not tried today; untried ones first, then the newest), and the work's listing that is due (one
+// under way first, then one not visited for 24 hours, the one visited longest ago first)
+// (shops/store.rs). `None` when a query fails. The `ensures` states none of this; tests on
+// PostgreSQL check it (tests/crawl.rs, tests/detail.rs).
 #[verifier::external_body]
 pub async fn read_waiting(crawler: &mut Crawler) -> (read: Option<Waiting>)
     ensures
@@ -451,7 +449,7 @@ pub async fn read_waiting(crawler: &mut Crawler) -> (read: Option<Waiting>)
         the_records_were_read(old(crawler).choice_reads(), final(crawler).choice_reads(), read),
 ```
 
-[`app/src/detail.rs:289-296`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L289-L296)
+[`app/src/detail.rs:359-366`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L359-L366)
 
 ```rust
 /// The read was recorded with what it returned.
@@ -470,7 +468,7 @@ pub open spec fn the_records_were_read(
 <summary>Scenario: 5回失敗した商品は選ばず、戻すと選ぶ</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 5回失敗した商品は選ばず、戻すと選ぶ
   Given 4回失敗した商品と、5回失敗した商品
   When  次の商品を読み、その後 `worker retry-details` を実行する
@@ -484,7 +482,7 @@ Scenario: 5回失敗した商品は選ばず、戻すと選ぶ
 <summary>Scenario: 失敗した商品は翌日以降に試し、まだ試していない商品を先にする</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 失敗した商品は翌日以降に試し、まだ試していない商品を先にする
   Given 昨日失敗した商品、まだ試していない商品、今日失敗した商品
   When  次の商品を読む
@@ -499,7 +497,7 @@ Scenario: 失敗した商品は翌日以降に試し、まだ試していない�
 <summary>Scenario: 詳細の実行は、新着を読んだことにしない</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 詳細の実行は、新着を読んだことにしない
   Given 1時間以内に詳細だけを読んだ DB
   When  次のページを選ぶ
@@ -512,7 +510,7 @@ Scenario: 詳細の実行は、新着を読んだことにしない
 <summary>Scenario: worker は選ばれたページだけを読み、取得の部品と同じ上限を渡す</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: worker は選ばれたページだけを読み、取得の部品と同じ上限を渡す
   Given 代わりの通販サイトと DB
   When  巡回のループを1回進める
@@ -583,7 +581,7 @@ _Avoid_: property
 _Avoid_: SPOT
 
 **Formal spec**:
-コードに直接書いて、コードに対して証明する契約。今は本体が未実装で、証明していません。
+コードに直接書いて、コードに対して証明する契約。
 
 **Formal model**:
 コードの代わりに検査する、モデル言語で書いた記述。この計画にはありません。
@@ -599,6 +597,6 @@ _Avoid_: SPOT
 ## Trusted Computing Base
 
 **read_waiting** *(assumed)*:
-DB から、停止、回数、待っているページを読みます。 → [`read_waiting`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L321)
+DB から、停止、回数、待っているページを読みます。 → [`read_waiting`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L390)
 
 </details>

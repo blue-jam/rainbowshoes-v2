@@ -792,3 +792,17 @@ fn nothing_in_a_template_is_the_page() {
         ("1", "本文")
     );
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_page_past_the_days_limit_is_not_a_try(pool: PgPool) {
+    let (world, base) = serve().await;
+    offer(&pool, "1", 0).await;
+    // The one request of the day is robots.txt's.
+    let mut crawler = crawler_with(&pool, &base, Duration::ZERO, 1);
+    assert!(matches!(
+        run(&mut crawler, "1").await,
+        DetailOutcome::FetchFailed
+    ));
+    assert_eq!(asked(&world), ["/robots.txt"]);
+    assert_eq!(record(&pool, "1").await, (None, 0, None));
+}

@@ -28,9 +28,9 @@ flowchart LR
 
 **読むタイミング:** 商品ごとに、保存できるまで読みます。失敗した商品は翌日以降にもう一度試し、5回読めなければ諦めます。諦めた商品は `worker retry-details` で戻せます。
 
-**今の状態:** 契約とテスト例だけがあり、本体は未実装です。何も証明していません(テスト例は契約だけから確かめています)。
+**今の状態:** 実装し、`can_save_text`、`next_read`、`crawl_detail`、`choose_next_page` の本体を証明しました。敵対的な確認は4回目で重大な指摘がなくなりました。確認したのは、作者と同じモデル(Claude Sonnet 5.6)の別のエージェント1つです。
 
-**前提:** 呼び出し側が、頼む商品を選び、取得の前に試した記録を付けます。
+**前提:** 呼び出し側(`run_detail`、証明の対象外)が、順番を待ってから試した記録を付け、取得します。
 
 **保証しないこと**(証明せず、テストで確かめるか、確かめない):
 
@@ -38,6 +38,12 @@ flowchart LR
 | --- | --- |
 | 試した回数と日の記録と取り消し(呼び出し側)。取得の前に付け、ページを頼んだ後で日を付け直し、送らなかったら両方を戻す | テストで確かめる |
 | 記録の前に worker が落ちた場合 | 同じ商品をもう一度読むことがある |
+| 記録の後、取得の前に worker が落ちた場合や、手動の `crawl-arrivals` が順番を取った場合 | 送っていなくても1回と数えることがある |
+| worker が2つ同時に動く場合(デプロイの重なりなど) | 同じ商品を同じ日に2回読むことがある |
+| `Crawl-delay` が24時間以上の場合 | 順番待ちが終わらず、巡回が進まないことがある |
+| 順番を待つ間に新着の時刻が来た場合 | 選び直さず、詳細1件を先に読む |
+| 壊れた HTML(閉じていない `div` など) | 欄の外まで読むか、途中で終わることがある |
+| 欄の中の `svg` の `title`、`object` の代わりの文章、`pre` の改行、`center` や `option` の区切り | ブラウザの見え方とずれることがある。実在のページにあるかは未確認 |
 | 間隔、上限、拒否での停止、404 の後の待ち(既存の取得の部品) | テストで確かめる |
 | 読んだ文章の中身と、保存の SQL | テストで確かめる |
 | コミットの応答が失われた場合 | 「保存失敗」でも保存されていることがある |
@@ -50,10 +56,11 @@ flowchart LR
 - **仕様の範囲。** **Answer:** 2026-12-30、利用者「はい、その内容で仕様を書いてください」(文章を保存、画像は取らない、1回だけ読み失敗は翌日以降、枠を共有し新着・詳細・作品の順、PR は分ける)。
 - **意図の確認と回数の上限。** **Answer:** 2026-12-30、利用者「5回で諦めることにして証明をやってほしい」。5回読めなかった商品は、それ以上読みません。諦めた商品は `worker retry-details` で戻せます。
 - **証明の指示。** 独立レビューが未合格のため状態は draft ですが、利用者は未合格を知ったうえで証明を指示しました(同じ回答)。
+- **仕様の承認と確認の方法。** **Answer:** 2026-12-30、利用者が2つの仕様を承認し、証明を指示しました。進め方は [検証の進め方](../docs/verification.md) を優先します(敵対的な確認は同じモデルの別のエージェント1つ、進行の記録はしない)。
 
 # Entrypoints
 
-## 1. `詳細の取得` → [`crawl_detail`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L224)
+## 1. `詳細の取得` → [`crawl_detail`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L252)
 
 - **Description:** 頼まれた商品の詳細ページを読み、その商品の文章を保存します.
 
@@ -62,7 +69,7 @@ flowchart LR
 <details>
 <summary>Formal spec</summary>
 
-[`app/src/detail.rs:224-234`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L224-L234)
+[`app/src/detail.rs:252-262`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L252-L262)
 
 ```rust
 pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: DetailOutcome)
@@ -78,7 +85,7 @@ pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: 
         ),
 ```
 
-[`domain/src/detail.rs:121-126`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L121-L126)
+[`domain/src/detail.rs:130-133`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L130-L133)
 
 ```rust
 pub fn can_save_text(id: &str, text: &str) -> (answer: bool)
@@ -87,20 +94,20 @@ pub fn can_save_text(id: &str, text: &str) -> (answer: bool)
         the_answer_says_whether_the_text_can_be_saved(answer, id@, text@),
 ```
 
-[`app/src/detail.rs:151-171`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L151-L171)
+[`app/src/detail.rs:148-168`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L148-L168)
 
 ```rust
-// TRUSTED: planning stub. To be: asks for the page of this product only when the ID is digits,
-// robots.txt allows the address, the shop's interval (30 seconds, or a longer Crawl-delay) has
-// passed and the day's limit allows; asks for no image, follows no redirect and does not retry.
-// A 404 or another failed answer makes the shop wait; a refusal, or an unreadable page that asks
-// for a person, stops the crawl. It returns a page only when the response arrived, the page names
-// its product's digits in `og:url` and holds the block of the description. The text is that whole
-// block but the company's logo, with the notes, one line to each block element. On `None` the
-// client's `deferred` is true when the reading ended before the page itself was asked for
-// (robots.txt could not be read, no turn could be claimed, the day's limit or a stop). It is false
-// for a path robots.txt forbids and for an ID that is not digits, whatever it was before, so those
-// count as tries. The `ensures` states none of this; tests against a stand-in shop check it.
+// TRUSTED: asks for the page of this product only when the ID is digits, robots.txt allows the
+// address, the shop's interval (30 seconds, or a longer Crawl-delay) has passed and the day's limit
+// allows; asks for no image, follows no redirect and does not retry. A 404 or another failed answer
+// makes the shop wait; a refusal, or an unreadable page that asks for a person, stops the crawl. It
+// returns a page only when the response arrived, the page names its product's digits in `og:url`
+// and holds the block of the description. The text is that whole block but the company's, with the
+// notes, one line to each block element (shops/amnibus.rs). On `None` the client's `deferred` is
+// true when the reading ended before the page itself was asked for (robots.txt could not be read,
+// no turn could be claimed, the day's limit or a stop). It is false for a path robots.txt forbids
+// and for an ID that is not digits, whatever it was before, so those count as tries. The `ensures`
+// states none of this; tests against a stand-in shop check it (tests/detail.rs).
 #[verifier::external_body]
 pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Option<DetailPage>)
     ensures
@@ -113,16 +120,16 @@ pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Opt
         ),
 ```
 
-[`app/src/detail.rs:196-216`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L196-L216)
+[`app/src/detail.rs:212-232`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L212-L232)
 
 ```rust
-// TRUSTED: planning stub. To be: writes the page's text to the one `amnibus` offer of this product
-// that has no text yet, and changes no other column. The caller records the try and its day
-// before the fetch, sets the day again after a page that was asked for (a turn may come after
-// midnight), and takes both back when `deferred`. It returns
-// true only when exactly that row was written and the commit was confirmed. After a lost answer to
-// COMMIT the text may be saved although it returns false. The `ensures` states none of this; tests
-// on PostgreSQL check it.
+// TRUSTED: writes the page's text to the one `amnibus` offer of this product that has no text yet,
+// and changes no other column (shops/store.rs). The caller records the try and its day before the
+// fetch, sets the day again after a page that was asked for (a turn may come after midnight), and
+// takes both back when `deferred` (crawl.rs, `run_detail`). It returns true only when exactly that
+// row was written and the commit was confirmed. After a lost answer to COMMIT the text may be saved
+// although it returns false. The `ensures` states none of this; tests on PostgreSQL check it
+// (tests/detail.rs).
 #[verifier::external_body]
 pub async fn save_detail(crawler: &mut Crawler, product_id: &str, page: &DetailPage) -> (committed:
     bool)
@@ -158,7 +165,7 @@ flowchart TD
 
 **Formal spec**
 
-[`app/src/detail.rs:224-234`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L224-L234)
+[`app/src/detail.rs:252-262`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L252-L262)
 
 ```rust
 pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: DetailOutcome)
@@ -172,7 +179,7 @@ pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: 
         ),
 ```
 
-[`app/src/detail.rs:87-100`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L87-L100)
+[`app/src/detail.rs:84-97`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L84-L97)
 
 ```rust
 /// CRAWL-2: ページを読めないか、別の商品のページか、文章を保存できなければ何も保存しない。
@@ -191,7 +198,7 @@ pub open spec fn the_detail_outcome_reports_the_steps_that_ran(
 }
 ```
 
-[`app/src/detail.rs:60-85`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L60-L85)
+[`app/src/detail.rs:57-82`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L57-L82)
 
 ```rust
 /// The outside steps each outcome stands for, `asked` being the product whose page was wanted.
@@ -294,7 +301,7 @@ flowchart TD
 
 **Formal spec**
 
-[`app/src/detail.rs:224-234`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L224-L234)
+[`app/src/detail.rs:252-262`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L252-L262)
 
 ```rust
 pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: DetailOutcome)
@@ -308,7 +315,7 @@ pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: 
         ),
 ```
 
-[`domain/src/detail.rs:123-126`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L123-L126)
+[`domain/src/detail.rs:130-133`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L130-L133)
 
 ```rust
 pub fn can_save_text(id: &str, text: &str) -> (answer: bool)
@@ -317,7 +324,7 @@ pub fn can_save_text(id: &str, text: &str) -> (answer: bool)
         the_answer_says_whether_the_text_can_be_saved(answer, id@, text@),
 ```
 
-[`domain/src/detail.rs:48-55`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L48-L55)
+[`domain/src/detail.rs:45-52`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L45-L52)
 
 ```rust
 /// The answer says whether the text can be saved.
@@ -330,7 +337,7 @@ pub open spec fn the_answer_says_whether_the_text_can_be_saved(
 }
 ```
 
-[`domain/src/detail.rs:40-46`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L40-L46)
+[`domain/src/detail.rs:37-43`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L37-L43)
 
 ```rust
 /// CRAWL-3: 商品 ID があり、文章が2万字以下で、空白でない文字を含み、NUL を含まなければ保存できる。
@@ -342,7 +349,7 @@ pub open spec fn the_text_can_be_saved(id: Seq<char>, text: Seq<char>) -> bool {
 }
 ```
 
-[`domain/src/detail.rs:10-13`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L10-L13)
+[`domain/src/detail.rs:7-10`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L7-L10)
 
 ```rust
 /// The longest text about a product that is saved, in characters.
@@ -351,7 +358,7 @@ pub open spec fn longest_text() -> nat {
 }
 ```
 
-[`domain/src/detail.rs:15-28`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L15-L28)
+[`domain/src/detail.rs:12-25`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L12-L25)
 
 ```rust
 /// Unicode's White_Space. Other characters that show nothing count as text.
@@ -370,7 +377,7 @@ pub open spec fn is_blank(c: char) -> bool {
 }
 ```
 
-[`domain/src/detail.rs:30-33`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L30-L33)
+[`domain/src/detail.rs:27-30`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L27-L30)
 
 ```rust
 /// Some character of the text is not blank.
@@ -379,7 +386,7 @@ pub open spec fn has_something_to_read(text: Seq<char>) -> bool {
 }
 ```
 
-[`domain/src/detail.rs:35-38`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/domain/src/detail.rs#L35-L38)
+[`domain/src/detail.rs:32-35`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/domain/src/detail.rs#L32-L35)
 
 ```rust
 /// The text holds no NUL, which the database can't store.
@@ -447,7 +454,7 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/detail.rs:224-234`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L224-L234)
+[`app/src/detail.rs:252-262`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L252-L262)
 
 ```rust
 pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: DetailOutcome)
@@ -461,7 +468,7 @@ pub async fn crawl_detail(crawler: &mut Crawler, product_id: &str) -> (outcome: 
         ),
 ```
 
-[`app/src/detail.rs:87-100`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L87-L100)
+[`app/src/detail.rs:84-97`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L84-L97)
 
 ```rust
 /// CRAWL-2: ページを読めないか、別の商品のページか、文章を保存できなければ何も保存しない。
@@ -480,7 +487,7 @@ pub open spec fn the_detail_outcome_reports_the_steps_that_ran(
 }
 ```
 
-[`app/src/detail.rs:60-85`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L60-L85)
+[`app/src/detail.rs:57-82`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L57-L82)
 
 ```rust
 /// The outside steps each outcome stands for, `asked` being the product whose page was wanted.
@@ -511,7 +518,7 @@ pub open spec fn the_detail_steps_of_the_outcome(
 }
 ```
 
-[`app/src/detail.rs:102-110`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L102-L110)
+[`app/src/detail.rs:99-107`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L99-L107)
 
 ```rust
 /// The page shows the product asked for, and its text can be saved.
@@ -598,20 +605,20 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/detail.rs:151-171`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L151-L171)
+[`app/src/detail.rs:148-168`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L148-L168)
 
 ```rust
-// TRUSTED: planning stub. To be: asks for the page of this product only when the ID is digits,
-// robots.txt allows the address, the shop's interval (30 seconds, or a longer Crawl-delay) has
-// passed and the day's limit allows; asks for no image, follows no redirect and does not retry.
-// A 404 or another failed answer makes the shop wait; a refusal, or an unreadable page that asks
-// for a person, stops the crawl. It returns a page only when the response arrived, the page names
-// its product's digits in `og:url` and holds the block of the description. The text is that whole
-// block but the company's logo, with the notes, one line to each block element. On `None` the
-// client's `deferred` is true when the reading ended before the page itself was asked for
-// (robots.txt could not be read, no turn could be claimed, the day's limit or a stop). It is false
-// for a path robots.txt forbids and for an ID that is not digits, whatever it was before, so those
-// count as tries. The `ensures` states none of this; tests against a stand-in shop check it.
+// TRUSTED: asks for the page of this product only when the ID is digits, robots.txt allows the
+// address, the shop's interval (30 seconds, or a longer Crawl-delay) has passed and the day's limit
+// allows; asks for no image, follows no redirect and does not retry. A 404 or another failed answer
+// makes the shop wait; a refusal, or an unreadable page that asks for a person, stops the crawl. It
+// returns a page only when the response arrived, the page names its product's digits in `og:url`
+// and holds the block of the description. The text is that whole block but the company's, with the
+// notes, one line to each block element (shops/amnibus.rs). On `None` the client's `deferred` is
+// true when the reading ended before the page itself was asked for (robots.txt could not be read,
+// no turn could be claimed, the day's limit or a stop). It is false for a path robots.txt forbids
+// and for an ID that is not digits, whatever it was before, so those count as tries. The `ensures`
+// states none of this; tests against a stand-in shop check it (tests/detail.rs).
 #[verifier::external_body]
 pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Option<DetailPage>)
     ensures
@@ -624,7 +631,7 @@ pub async fn fetch_detail(crawler: &mut Crawler, product_id: &str) -> (page: Opt
         ),
 ```
 
-[`app/src/detail.rs:112-128`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L112-L128)
+[`app/src/detail.rs:109-125`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L109-L125)
 
 ```rust
 /// The fetch was recorded with the product asked for and what the page shows.
@@ -652,7 +659,7 @@ pub open spec fn the_detail_fetch_was_recorded(
 <summary>Scenario: 説明の欄を、会社のロゴを除いて全部読む</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 説明の欄を、会社のロゴを除いて全部読む
   Given 本文、仕様、特典、注意書きを持つ自作の詳細ページ
   When  代わりの通販サイトから読む
@@ -666,7 +673,7 @@ Scenario: 説明の欄を、会社のロゴを除いて全部読む
 <summary>Scenario: 欄のないページ、404、確認画面は保存しない</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 欄のないページ、404、確認画面は保存しない
   Given 欄のないページ、404、確認画面を返す代わりの通販サイト
   When  詳細を読む
@@ -680,7 +687,7 @@ Scenario: 欄のないページ、404、確認画面は保存しない
 <summary>Scenario: 送っていないのは、試した回数に入れない</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 送っていないのは、試した回数に入れない
   Given 上限に達した状態と、robots.txt が禁じる状態
   When  詳細を読む
@@ -706,16 +713,16 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/detail.rs:196-216`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L196-L216)
+[`app/src/detail.rs:212-232`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L212-L232)
 
 ```rust
-// TRUSTED: planning stub. To be: writes the page's text to the one `amnibus` offer of this product
-// that has no text yet, and changes no other column. The caller records the try and its day
-// before the fetch, sets the day again after a page that was asked for (a turn may come after
-// midnight), and takes both back when `deferred`. It returns
-// true only when exactly that row was written and the commit was confirmed. After a lost answer to
-// COMMIT the text may be saved although it returns false. The `ensures` states none of this; tests
-// on PostgreSQL check it.
+// TRUSTED: writes the page's text to the one `amnibus` offer of this product that has no text yet,
+// and changes no other column (shops/store.rs). The caller records the try and its day before the
+// fetch, sets the day again after a page that was asked for (a turn may come after midnight), and
+// takes both back when `deferred` (crawl.rs, `run_detail`). It returns true only when exactly that
+// row was written and the commit was confirmed. After a lost answer to COMMIT the text may be saved
+// although it returns false. The `ensures` states none of this; tests on PostgreSQL check it
+// (tests/detail.rs).
 #[verifier::external_body]
 pub async fn save_detail(crawler: &mut Crawler, product_id: &str, page: &DetailPage) -> (committed:
     bool)
@@ -732,7 +739,7 @@ pub async fn save_detail(crawler: &mut Crawler, product_id: &str, page: &DetailP
         ),
 ```
 
-[`app/src/detail.rs:130-139`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L130-L139)
+[`app/src/detail.rs:127-136`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L127-L136)
 
 ```rust
 /// The save was recorded with what it wrote and whether it was committed.
@@ -753,7 +760,7 @@ pub open spec fn the_detail_save_was_recorded(
 <summary>Scenario: 保存は1件の文章だけを変える</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 保存は1件の文章だけを変える
   Given 2つの販売ページを持つ DB
   When  片方の詳細を保存する
@@ -831,7 +838,7 @@ _Avoid_: property
 _Avoid_: SPOT
 
 **Formal spec**:
-コードに直接書いて、コードに対して証明する契約。今は本体が未実装で、証明していません。
+コードに直接書いて、コードに対して証明する契約。
 
 **Formal model**:
 コードの代わりに検査する、モデル言語で書いた記述。この計画にはありません。
@@ -847,15 +854,15 @@ _Avoid_: SPOT
 ## Trusted Computing Base
 
 **fetch_detail** *(assumed)*:
-robots.txt、間隔、上限を守って1ページを取得し、読めたときだけ返します。 → [`fetch_detail`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L163)
+robots.txt、間隔、上限を守って1ページを取得し、読めたときだけ返します。 → [`fetch_detail`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L160)
 
 **shown_id** *(assumed)*:
-ページの商品 ID を写します。 → [`shown_id`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L178)
+ページの商品 ID を写します。 → [`shown_id`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L194)
 
 **page_text** *(assumed)*:
-ページの文章を写します。 → [`page_text`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L188)
+ページの文章を写します。 → [`page_text`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L204)
 
 **save_detail** *(assumed)*:
-文章を1件に書き、コミットを確かめてから成功を返します。 → [`save_detail`](https://github.com/blue-jam/rainbowshoes-v2/blob/d92a40de1cd5f06fef6054c412673acf003ebc12/crates/app/src/detail.rs#L204)
+文章を1件に書き、コミットを確かめてから成功を返します。 → [`save_detail`](https://github.com/blue-jam/rainbowshoes-v2/blob/2413ce2930d487bff89e71576b1c12481a1643ac/crates/app/src/detail.rs#L220)
 
 </details>
