@@ -321,7 +321,7 @@ pub async fn save(
 
 /// The changes fit only the rows they were planned for. Without this, the rows another making
 /// added or deleted meanwhile would stay wrong, and `made_from` would say that nothing is out of
-/// date. People only add judged rows and judge rows.
+/// date. People only add judged rows, judge rows and take a judgement back; the last is refused too.
 async fn refuse_if_overtaken(
     transaction: &mut Transaction<'static, Postgres>,
     product_id: &str,
@@ -341,8 +341,9 @@ async fn refuse_if_overtaken(
             .map(|row| (row.group, row.subject.clone()))
             .collect()
     };
-    let planned_for = pairs(stored, true);
-    if pairs(&now, true).is_subset(&planned_for) && planned_for.is_subset(&pairs(&now, false)) {
+    let none_added = pairs(&now, true).is_subset(&pairs(stored, true));
+    let none_deleted = pairs(stored, false).is_subset(&pairs(&now, false));
+    if none_added && none_deleted {
         Ok(())
     } else {
         Err(sqlx::Error::Protocol(

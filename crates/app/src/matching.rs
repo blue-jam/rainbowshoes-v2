@@ -39,6 +39,9 @@ impl Words {
                 .as_str()
                 .is_some_and(|class| class.ends_with(".IgnoreYomiganaPlugin"))
         });
+        // These join short units, such as an unknown word in katakana with its neighbours, and
+        // would hide the end of リン in リンポスター.
+        config.path_rewrite_plugins.clear();
         let dictionary = JapaneseDictionary::from_cfg_storage_with_embedded_chardef(
             &config,
             SudachiDicData::new(Storage::Owned(bytes)),

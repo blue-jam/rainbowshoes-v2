@@ -546,3 +546,38 @@ async fn no_line_end_is_crossed(pool: PgPool) {
     let text = "あ\u{2028}い\u{85}あ\u{b}い\nあい";
     assert_eq!(hits(&pool, "あい", text).await.len(), 1);
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_row_deleted_after_its_judgement_was_taken_back_is_made_again(pool: PgPool) {
+    let work = work(&pool, "作品甲").await;
+    character(&pool, &work, "星野灯子").await;
+    let product = product(&pool, &work, "星野灯子", "").await;
+    make(&pool, &product).await;
+    let (mut one, mut other) = (generator(&pool), generator(&pool));
+    set(&pool, "UPDATE products SET name = '無題'").await;
+    let deletes = load_material(&mut one, &product).await.unwrap();
+    set(&pool, JUDGE).await;
+    set(&pool, "UPDATE products SET name = '星野灯子 新'").await;
+    let keeps = load_material(&mut other, &product).await.unwrap();
+    set(
+        &pool,
+        "UPDATE product_characters SET judgement = NULL, judged_at = NULL",
+    )
+    .await;
+    assert!(finish(&mut one, &product, &deletes).await);
+    assert!(!finish(&mut other, &product, &keeps).await);
+    generate_outdated(&mut other).await.unwrap();
+    assert_eq!(names(&pool, &product).await, ["星野灯子"]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_short_name_ends_where_a_katakana_word_starts(pool: PgPool) {
+    for (name, text) in [
+        ("リン", "リンポスター"),
+        ("ミク", "ミクカード"),
+        ("レイ", "レイフィギュア"),
+    ] {
+        let found = hits(&pool, name, text).await;
+        assert_eq!(found, [(0, 0, 2, true, false)], "{text}");
+    }
+}
