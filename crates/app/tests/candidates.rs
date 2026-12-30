@@ -571,8 +571,10 @@ async fn a_row_deleted_after_its_judgement_was_taken_back_is_made_again(pool: Pg
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn a_short_name_ends_where_a_katakana_word_starts(pool: PgPool) {
+async fn what_is_next_to_a_short_name_does_not_hide_it(pool: PgPool) {
     for (name, text) in [
+        ("ミク", "ミク---"),
+        ("ミク", "ミク〜〜"),
         ("リン", "リンポスター"),
         ("ミク", "ミクカード"),
         ("レイ", "レイフィギュア"),
@@ -580,4 +582,9 @@ async fn a_short_name_ends_where_a_katakana_word_starts(pool: PgPool) {
         let found = hits(&pool, name, text).await;
         assert_eq!(found, [(0, 0, 2, true, false)], "{text}");
     }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_name_does_not_start_inside_a_number(pool: PgPool) {
+    assert_eq!(hits(&pool, "2号", "12号").await, [(0, 1, 3, false, false)]);
 }

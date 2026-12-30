@@ -20,6 +20,13 @@ use crate::masters::clean_text;
 /// at most.
 const MOST_CHARS: usize = 12_000;
 
+fn keep_only(plugins: &mut Vec<serde_json::Value>, name: &str) {
+    plugins.retain(|plugin| {
+        let class = plugin["class"].as_str();
+        class.is_some_and(|class| class.rsplit('.').next() == Some(name))
+    });
+}
+
 /// Splits text into words.
 pub struct Words {
     dictionary: JapaneseDictionary,
@@ -32,16 +39,12 @@ impl Words {
         let bytes = std::fs::read(dictionary)
             .with_context(|| format!("reading {} failed", dictionary.display()))?;
         let mut config = Config::new_embedded().context("reading Sudachi's settings failed")?;
-        // This one joins a word with the reading in brackets after it, which would hide where a
-        // short name ends: 凛(りん).
-        config.input_text_plugins.retain(|plugin| {
-            !plugin["class"]
-                .as_str()
-                .is_some_and(|class| class.ends_with(".IgnoreYomiganaPlugin"))
-        });
-        // These join short units, such as an unknown word in katakana with its neighbours, and
-        // would hide the end of リン in リンポスター.
-        config.path_rewrite_plugins.clear();
+        // Sudachi's other plugins hide where a short name ends. They join a word with the reading
+        // in brackets after it (凛(りん)), read a row of dashes as a long vowel (ミク---), and join
+        // an unknown word in katakana with its neighbours (リンポスター).
+        keep_only(&mut config.input_text_plugins, "DefaultInputTextPlugin");
+        // Digits in a row stay one word.
+        keep_only(&mut config.path_rewrite_plugins, "JoinNumericPlugin");
         let dictionary = JapaneseDictionary::from_cfg_storage_with_embedded_chardef(
             &config,
             SudachiDicData::new(Storage::Owned(bytes)),
