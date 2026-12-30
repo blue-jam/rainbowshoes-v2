@@ -59,7 +59,7 @@ Coolify の画面で、5つのサービスがすべて healthy であること�
 
 ## クロール
 
-本番の worker は AMNIBUS を巡回します(`CRAWL_AMNIBUS=on`)。新着の一覧は1時間ごと、作品ごとの一覧は1作品を1日1回まで、取得の間隔は30秒以上、1日 1,000 回までです。
+本番の worker は AMNIBUS を巡回します(`CRAWL_AMNIBUS=on`)。新着の一覧は1時間ごと、商品の詳細ページは文章を保存できるまで、作品ごとの一覧は1作品を1日1回までです。この順に選び、取得の間隔は30秒以上、1日 1,000 回までです。
 
 サイトが 403、429、確認画面を返すと巡回を止め、エラーログに `Stopping the crawl of the shop` を出します。理由を確かめてから、worker コンテナで次を実行して再開します。
 
@@ -67,7 +67,15 @@ Coolify の画面で、5つのサービスがすべて healthy であること�
 worker resume-crawl
 ```
 
-理由と実行の記録は、テーブル `crawl_sites` の `stopped_reason` と `crawl_runs` にあります。
+理由と実行の記録は、テーブル `crawl_sites` の `stopped_reason` と `crawl_runs` にあります。詳細ページの実行は、`crawl_runs` の `product_id` にサイトの商品 ID が入ります。
+
+詳細ページは、失敗すると翌日以降にもう一度読みます。5回読めなかった商品は諦めます。原因を直した後で、worker コンテナで次を実行すると、もう一度読みます。
+
+```bash
+worker retry-details
+```
+
+説明の欄の読み方は、1商品のページだけを見て決めています。詳細ページの取得を始めたら、最初の数十件の `offers.detail_text` を人が確かめます。
 
 ## 更新と切り戻し
 

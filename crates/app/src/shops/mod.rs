@@ -7,9 +7,13 @@ pub mod robots;
 pub mod store;
 
 use rainbowshoes_domain::crawl::SiteSign;
+use vstd::prelude::*;
+
+verus! {
 
 /// Which listing to read.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[verifier::external_derive]
 pub enum Target {
     NewArrivals,
     /// One page of the listing of one work.
@@ -19,6 +23,8 @@ pub enum Target {
         page: u32,
     },
 }
+
+} // verus!
 
 /// The listing of one work, as the new arrivals name it.
 #[derive(Clone, Debug, PartialEq, Eq)]

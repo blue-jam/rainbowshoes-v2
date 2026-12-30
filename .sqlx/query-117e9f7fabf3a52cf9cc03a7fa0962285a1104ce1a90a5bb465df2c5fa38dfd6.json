@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n               SELECT 1 FROM crawl_runs\n               WHERE site = $1 AND title_ids IS NULL AND product_id IS NULL\n                 AND started_at > now() - make_interval(secs => $2)\n           ) AS \"read!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "read!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "117e9f7fabf3a52cf9cc03a7fa0962285a1104ce1a90a5bb465df2c5fa38dfd6"
+}

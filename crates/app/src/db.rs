@@ -4,7 +4,6 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
 use crate::schedule::History;
-use crate::shops::Target;
 
 use vstd::prelude::*;
 
@@ -54,14 +53,14 @@ impl Db {
         Ok(crate::masters::store::history(&self.pool).await?)
     }
 
-    /// The listing of a shop that is due now, if any.
-    pub async fn next_crawl(&self, site: &str, limit: i32) -> anyhow::Result<Option<Target>> {
-        Ok(crate::shops::store::next_target(&self.pool, site, limit).await?)
-    }
-
     /// Lets a stopped crawl run again. Returns whether it was stopped.
     pub async fn resume_crawl(&self, site: &str) -> anyhow::Result<bool> {
         Ok(crate::shops::store::resume(&self.pool, site).await?)
+    }
+
+    /// Lets the products whose pages were given up be tried again. Returns how many.
+    pub async fn retry_details(&self, site: &str) -> anyhow::Result<u64> {
+        Ok(crate::shops::store::retry_details(&self.pool, site).await?)
     }
 
     pub async fn migrate(&self) -> anyhow::Result<()> {

@@ -9,6 +9,8 @@ use sqlx::{PgPool, Postgres, Transaction};
 
 use super::amnibus::{PAGE_SIZE, product_url};
 use super::{Item, Listing, SiteWork, Target};
+use crate::detail::Waiting;
+use rainbowshoes_domain::detail::ShopDay;
 
 /// Any constant: it names the lock that keeps two saves of a crawl apart.
 const CRAWL_LOCK: i64 = 0x5261_696e_6372_6177;
@@ -18,9 +20,8 @@ const ARRIVALS_EVERY: Duration = Duration::from_secs(60 * 60);
 const WORK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The most pages of one work that a visit reads, so that no listing keeps the others waiting.
 const MOST_PAGES: u32 = 100;
-/// Requests of a day that the works leave over, beside one an hour for the new arrivals: the
-/// readings of robots.txt.
-const SPARE: i32 = 2;
+/// A product whose page couldn't be read this many times is left alone.
+const MOST_TRIES: i32 = 5;
 
 /// Whether a request may be sent now.
 #[derive(Debug, PartialEq, Eq)]
@@ -50,6 +51,22 @@ struct WorkRow {
     next_page: i32,
 }
 
+/// Why a turn can't be taken now, or how long until it can.
+async fn state(pool: &PgPool, site: &str, limit: i32) -> sqlx::Result<StateRow> {
+    sqlx::query_as!(
+        StateRow,
+        r#"SELECT stopped_at IS NOT NULL AS "stopped!",
+                  COALESCE(day = (now() AT TIME ZONE 'Asia/Tokyo')::date AND requests >= $2, false)
+                      AS "spent!",
+                  EXTRACT(EPOCH FROM next_request_at - clock_timestamp())::float8 AS "wait!"
+           FROM crawl_sites WHERE site = $1"#,
+        site,
+        limit,
+    )
+    .fetch_one(pool)
+    .await
+}
+
 /// Takes the turn to send one request, and counts it. The turn is held for `hold`.
 pub async fn claim(pool: &PgPool, site: &str, hold: Duration, limit: i32) -> sqlx::Result<Claim> {
     let taken = sqlx::query!(
@@ -70,18 +87,7 @@ pub async fn claim(pool: &PgPool, site: &str, hold: Duration, limit: i32) -> sql
     if taken.rows_affected() == 1 {
         return Ok(Claim::Go);
     }
-    let state = sqlx::query_as!(
-        StateRow,
-        r#"SELECT stopped_at IS NOT NULL AS "stopped!",
-                  COALESCE(day = (now() AT TIME ZONE 'Asia/Tokyo')::date AND requests >= $2, false)
-                      AS "spent!",
-                  EXTRACT(EPOCH FROM next_request_at - clock_timestamp())::float8 AS "wait!"
-           FROM crawl_sites WHERE site = $1"#,
-        site,
-        limit,
-    )
-    .fetch_one(pool)
-    .await?;
+    let state = state(pool, site, limit).await?;
     Ok(if state.stopped {
         Claim::Stopped
     } else if state.spent {
@@ -128,9 +134,8 @@ pub async fn resume(pool: &PgPool, site: &str) -> sqlx::Result<bool> {
     Ok(done.rows_affected() == 1)
 }
 
-/// The listing to read now, if any: the new arrivals once an hour, and in between the pages of
-/// the works, one work after another, the one visited longest ago first.
-pub async fn next_target(pool: &PgPool, site: &str, limit: i32) -> sqlx::Result<Option<Target>> {
+/// What waits to be read, as the records say now.
+pub async fn waiting(pool: &PgPool, site: &str) -> sqlx::Result<Waiting> {
     let today = sqlx::query_as!(
         TodayRow,
         r#"SELECT stopped_at IS NOT NULL AS "stopped!",
@@ -142,13 +147,10 @@ pub async fn next_target(pool: &PgPool, site: &str, limit: i32) -> sqlx::Result<
     )
     .fetch_one(pool)
     .await?;
-    if today.stopped || today.requests >= limit {
-        return Ok(None);
-    }
     let arrivals_read = sqlx::query_scalar!(
         r#"SELECT EXISTS (
                SELECT 1 FROM crawl_runs
-               WHERE site = $1 AND title_ids IS NULL
+               WHERE site = $1 AND title_ids IS NULL AND product_id IS NULL
                  AND started_at > now() - make_interval(secs => $2)
            ) AS "read!""#,
         site,
@@ -156,13 +158,21 @@ pub async fn next_target(pool: &PgPool, site: &str, limit: i32) -> sqlx::Result<
     )
     .fetch_one(pool)
     .await?;
-    if !arrivals_read {
-        return Ok(Some(Target::NewArrivals));
-    }
-    // The rest of the day's new arrivals keep their requests.
-    if today.requests >= limit - (24 - today.hour) - SPARE {
-        return Ok(None);
-    }
+    // The untried ones first, then the newest; the shop's IDs are numbers, so a longer one is
+    // newer among those saved together.
+    let detail = sqlx::query_scalar!(
+        "SELECT site_product_id FROM offers
+         WHERE site = $1 AND detail_text IS NULL AND detail_tries < $2
+           AND (detail_tried_on IS NULL
+                OR detail_tried_on < (now() AT TIME ZONE 'Asia/Tokyo')::date)
+         ORDER BY detail_tries > 0, created_at DESC,
+                  length(site_product_id) DESC, site_product_id DESC
+         LIMIT 1",
+        site,
+        MOST_TRIES,
+    )
+    .fetch_optional(pool)
+    .await?;
     // A visit under way is finished first.
     let work = sqlx::query_as!(
         WorkRow,
@@ -177,11 +187,140 @@ pub async fn next_target(pool: &PgPool, site: &str, limit: i32) -> sqlx::Result<
     )
     .fetch_optional(pool)
     .await?;
-    Ok(work.map(|work| Target::Work {
-        title_ids: work.title_ids,
-        title: work.title,
-        page: u32::try_from(work.next_page).unwrap_or(1),
-    }))
+    Ok(Waiting {
+        day: ShopDay {
+            stopped: today.stopped,
+            // Neither is ever negative.
+            requests: today.requests.unsigned_abs(),
+            hour: today.hour.unsigned_abs(),
+            arrivals_due: !arrivals_read,
+        },
+        detail,
+        work: work.map(|work| Target::Work {
+            title_ids: work.title_ids,
+            title: work.title,
+            page: u32::try_from(work.next_page).unwrap_or(1),
+        }),
+    })
+}
+
+/// A try at a product's page, recorded before anything is asked of the shop.
+pub struct Try {
+    run: i64,
+    /// The day of the try before this one, to put back if the page isn't asked for.
+    tried_before: Option<String>,
+}
+
+/// Counts the try and its day, and starts the run.
+pub async fn record_try(pool: &PgPool, site: &str, product_id: &str) -> sqlx::Result<Try> {
+    let mut transaction = pool.begin().await?;
+    let tried_before = sqlx::query_scalar!(
+        r#"WITH before AS (
+               SELECT id, detail_tried_on FROM offers
+               WHERE site = $1 AND site_product_id = $2 FOR UPDATE
+           )
+           UPDATE offers o
+           SET detail_tries = o.detail_tries + 1,
+               detail_tried_on = (now() AT TIME ZONE 'Asia/Tokyo')::date
+           FROM before WHERE o.id = before.id
+           RETURNING before.detail_tried_on::text"#,
+        site,
+        product_id,
+    )
+    .fetch_one(&mut *transaction)
+    .await?;
+    let run = sqlx::query_scalar!(
+        "INSERT INTO crawl_runs (site, page, product_id) VALUES ($1, 1, $2) RETURNING id",
+        site,
+        product_id,
+    )
+    .fetch_one(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(Try { run, tried_before })
+}
+
+/// Records how the reading ended. A page that was asked for keeps its try, and its day is set
+/// again, since the turn may have come after midnight; otherwise the try and the day are both
+/// taken back.
+pub async fn record_try_end(
+    pool: &PgPool,
+    attempt: Try,
+    site: &str,
+    product_id: &str,
+    outcome: &str,
+    asked: bool,
+) -> sqlx::Result<()> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query!(
+        "UPDATE crawl_runs SET finished_at = clock_timestamp(), outcome = $2 WHERE id = $1",
+        attempt.run,
+        outcome,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    if asked {
+        // A product put back while its page was read stays put back.
+        sqlx::query!(
+            "UPDATE offers SET detail_tried_on = (now() AT TIME ZONE 'Asia/Tokyo')::date
+             WHERE site = $1 AND site_product_id = $2 AND detail_tries > 0",
+            site,
+            product_id,
+        )
+        .execute(&mut *transaction)
+        .await?;
+    } else {
+        sqlx::query!(
+            "UPDATE offers SET detail_tries = GREATEST(detail_tries - 1, 0),
+                               detail_tried_on = $3::text::date
+             WHERE site = $1 AND site_product_id = $2",
+            site,
+            product_id,
+            attempt.tried_before,
+        )
+        .execute(&mut *transaction)
+        .await?;
+    }
+    transaction.commit().await
+}
+
+/// Writes the text to the offer of this product that has none yet. Whether it was written.
+pub async fn save_detail(
+    pool: &PgPool,
+    site: &str,
+    product_id: &str,
+    text: &str,
+) -> sqlx::Result<bool> {
+    let done = sqlx::query!(
+        "UPDATE offers SET detail_text = $3
+         WHERE site = $1 AND site_product_id = $2 AND detail_text IS NULL",
+        site,
+        product_id,
+        text,
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Lets the products that were given up be tried again. Returns how many.
+pub async fn retry_details(pool: &PgPool, site: &str) -> sqlx::Result<u64> {
+    let done = sqlx::query!(
+        "UPDATE offers SET detail_tries = 0, detail_tried_on = NULL
+         WHERE site = $1 AND detail_text IS NULL AND detail_tries >= $2",
+        site,
+        MOST_TRIES,
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// How long until a request could be sent, taking no turn. `None` when none can be sent: the
+/// crawl is stopped or today's requests are used up.
+pub async fn due_in(pool: &PgPool, site: &str, limit: i32) -> sqlx::Result<Option<Duration>> {
+    let state = state(pool, site, limit).await?;
+    Ok((!state.stopped && !state.spent).then(|| Duration::from_secs_f64(state.wait.max(0.0))))
 }
 
 /// Records that a page is about to be read.

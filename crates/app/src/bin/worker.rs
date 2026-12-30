@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use anyhow::{bail, ensure};
 use rainbowshoes_app::config::WorkerConfig;
-use rainbowshoes_app::crawl::{CrawlOutcome, Crawler, Shop, run_crawl};
+use rainbowshoes_app::crawl::{CrawlOutcome, Crawler, Shop, crawl_next, run_crawl};
 use rainbowshoes_app::db::{Db, ping};
 use rainbowshoes_app::import::{ImportOutcome, Importer, run_import};
 use rainbowshoes_app::masters::fetch::Sources;
@@ -11,7 +11,6 @@ use rainbowshoes_app::runtime;
 use rainbowshoes_app::schedule::{Schedule, due, is_due};
 use rainbowshoes_app::shops::Target;
 use rainbowshoes_app::shops::amnibus::SITE;
-use rainbowshoes_app::shops::client::DAILY_LIMIT;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -40,7 +39,10 @@ async fn main() -> anyhow::Result<()> {
         ["import-masters"] => import_once(db, sources).await,
         ["crawl-arrivals"] => crawl_once(db).await,
         ["resume-crawl"] => resume_crawl(db).await,
-        _ => bail!("usage: worker [import-masters | crawl-arrivals | resume-crawl]"),
+        ["retry-details"] => retry_details(db).await,
+        _ => {
+            bail!("usage: worker [import-masters | crawl-arrivals | resume-crawl | retry-details]")
+        }
     }
 }
 
@@ -86,6 +88,19 @@ async fn resume_crawl(db: Db) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `worker retry-details`: the products whose pages were given up are tried again.
+async fn retry_details(db: Db) -> anyhow::Result<()> {
+    db.migrate().await?;
+    tracing::info!(site = SITE, "Putting the given-up products back");
+    let products = db.retry_details(SITE).await?;
+    tracing::info!(
+        site = SITE,
+        products,
+        "Putting the given-up products back committed"
+    );
+    Ok(())
+}
+
 /// Reads one page after another, as they become due.
 async fn crawl_loop(db: Db) {
     let mut crawler = match Crawler::new(db.clone(), Shop::amnibus()) {
@@ -99,13 +114,7 @@ async fn crawl_loop(db: Db) {
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
-        let run = async {
-            match db.next_crawl(SITE, DAILY_LIMIT).await? {
-                Some(target) => run_crawl(&mut crawler, target).await.map(drop),
-                None => Ok(()),
-            }
-        };
-        if let Err(error) = run.await {
+        if let Err(error) = crawl_next(&mut crawler).await {
             tracing::warn!(error = %format!("{error:#}"), "The crawl didn't start");
         }
     }

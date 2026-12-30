@@ -8,6 +8,7 @@
 )]
 
 pub mod crawl;
+pub mod detail;
 pub mod health;
 pub mod master;
 pub mod paging;

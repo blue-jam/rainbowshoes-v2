@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE offers SET detail_text = $3\n         WHERE site = $1 AND site_product_id = $2 AND detail_text IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dac20bc7b86b705f633978e9571672ece9d63b534765047dce11c4f10fcb583d"
+}

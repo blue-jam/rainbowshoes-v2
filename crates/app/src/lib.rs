@@ -3,6 +3,7 @@
 pub mod config;
 pub mod crawl;
 pub mod db;
+pub mod detail;
 pub mod health;
 pub mod http;
 pub mod import;

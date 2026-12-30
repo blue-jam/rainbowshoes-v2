@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE offers SET detail_tries = 0, detail_tried_on = NULL\n         WHERE site = $1 AND detail_text IS NULL AND detail_tries >= $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e7c15c3c7d90a2452a2526a95bc4dc71dc3486a96f219b9517a7856a36696434"
+}
