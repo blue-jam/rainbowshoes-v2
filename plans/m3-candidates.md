@@ -23,9 +23,9 @@ flowchart LR
 
 **Caption:** worker が1商品ずつ、読む、探す、選ぶ、保存の順に進めます。
 
-**取りこぼしを減らすことを優先します。** 当たりかどうかは、後の文章モデルと人が決めます。候補は、この段階では画面にも通知にも使いません。手元では `worker generate-candidates` で1回実行します。
+**取りこぼしを減らすことを優先します。** 当たりかどうかは、後の文章モデルと人が決めます。候補は、この段階では画面にも通知にも使いません。worker は10分ごとに、変わった商品の候補を作り直します。手元では `worker generate-candidates` で1回実行します。
 
-**今の状態:** 契約とテスト例を書き、関数の本体は空です。Verus はテスト例を契約に対して確かめました。仕様を壊すテストも通りました([記録](../research/m3-candidates.md#仕様の検査の記録))。本体は証明していません。証明は、利用者の指示を待って始めます。
+**今の状態:** 実装し、`generate_candidates`、`select_candidates`、`plan_candidate_changes` の本体を証明しました。名前探し、単語の区切り、SQL は証明の対象外で、テストで確かめます。敵対的な確認は5回目で破れなくなりました([記録](../research/m3-candidates.md#証明と攻撃の記録))。確認したのは、作者と同じモデル(Claude Opus 5.6)の別のエージェント1つです。本番には出していません。
 
 **作品の扱い**
 
@@ -46,7 +46,7 @@ flowchart LR
 
 1. **対象の文章:** 商品名と、詳細の文章(まだなければ商品名だけ)。行をまたいだ一致はしない。
 2. **正規化:** 文章と名前の両方を NFKC にし、空白を除き、英字を小文字にする。`後藤 ひとり` は `後藤ひとり` に一致する。
-3. **短い語の区切り:** 3文字以下の語は、前後が単語の区切り(Sudachi の短い単位の境目、空白、行の端)のときだけ一致とする。英数字の語(英字か数字を含み、かなと漢字を含まない語)は、長さによらず、前後が英字や数字でないこと。かなや漢字が隣でもよい(`初音miku` の `miku` は拾う)。どちらも空白を除く前の行で判断する(`miku snow` の `miku` は拾う)。
+3. **短い語の区切り:** 3文字以下の語は、前後が単語の区切り(Sudachi の短い単位の境目、空白、行の端)のときだけ一致とする。英数字の語(英字か数字を含み、かなと漢字を含まない語)は、長さによらず、前後が英字や数字でないこと。かなや漢字が隣でもよい(`初音miku` の `miku` は拾う)。どちらも空白を除く前の行で判断する(`miku snow` の `miku` は拾う)。英数字の `0`〜`9` が続く間は、区切りとしない(`12号` の `2号` は一致でない)。
 4. **長い名前を優先:** より長い名前の一致に完全に含まれる一致は捨てる。`綿宮あひる` の中の、別人の名 `あひる` は拾わない。同じ位置で同じ長さなら、全員を候補にする。団体名とキャラクター名の間にも当てはめる。区切りの決まりで一致でないものは、短い一致を消さない。作品名の決まりで除く一致の中にある短い一致は、同じ決まりで除かれる。
 5. **作品名の中:** 探す範囲の作品の名前や別名の**一部**に当たる一致は捨てる。`涼宮ハルヒの憂鬱` の中の `涼宮ハルヒ` は拾わない。作品名と同じ長さ(`ドラえもん`)は拾う。作品が分からない商品では、この除外をしない。
 6. **団体名:** 団体を候補にし、そのメンバーもキャラクターの候補にする。
@@ -78,7 +78,7 @@ flowchart LR
 | 範囲のキャラクター、団体、メンバーを漏れなく読むこと | 信用する部分(読み込みの約束)。テストで確かめる |
 | どの商品の候補を作るか(変わった商品を漏れなく選ぶこと) | CAND-1〜6 は、渡された1商品の約束。選ぶ SQL と繰り返しはテストで確かめる |
 | 読んだ後に人が同じ組を追加、または判定した場合 | 保存はその行を書かず、消さない。SQL なので、追加、更新、削除をテストで確かめる |
-| 同じ商品の候補を2つの実行が同時に作る場合 | 古い方が後に書くことがある。作り直す商品は「記録した値が今の値と違う」で選ぶので、次の回で直る |
+| 同じ商品の候補を2つの実行が同時に作る場合 | 読んだ後にほかの実行が保存していたら、後の保存は何も書かずに失敗を返す。記録した値が今の値と違う商品は、次の回で作り直す。SQL なので、テストで確かめる |
 | 販売サイトが複数になった場合 | 今は1サイトで、1商品に販売ページは1つと仮定する。2サイト目の前に、どの本文を使うか決める |
 | 取り込み以外でマスタに名前を足す場合(3-4、3-5) | 今の「最後に成功した取り込み」では気づかない。その段階で、書く側が必ず上げる版の番号に変える |
 | 件数の多さ(作品の全員が候補になる本文など) | 本番の件数を見てから上限を考える |
@@ -94,7 +94,7 @@ flowchart LR
 
 # Entrypoints
 
-## 1. `候補生成` → [`generate_candidates`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L225)
+## 1. `候補生成` → [`generate_candidates`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L277)
 
 - **Description:** 1商品の候補を作って保存し、結果を返します.
 
@@ -103,7 +103,7 @@ flowchart LR
 <details>
 <summary>Formal spec</summary>
 
-[`app/src/candidates.rs:225-239`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L225-L239)
+[`app/src/candidates.rs:277-291`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L277-L291)
 
 ```rust
 pub async fn generate_candidates(generator: &mut Generator, product_id: &str) -> (outcome:
@@ -141,7 +141,7 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/candidates.rs:225-239`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L225-L239)
+[`app/src/candidates.rs:277-291`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L277-L291)
 
 ```rust
 pub async fn generate_candidates(generator: &mut Generator, product_id: &str) -> (outcome:
@@ -156,7 +156,7 @@ pub async fn generate_candidates(generator: &mut Generator, product_id: &str) ->
         ),
 ```
 
-[`domain/src/candidate.rs:282-299`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L282-L299)
+[`domain/src/candidate.rs:542-559`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L542-L559)
 
 ```rust
 pub fn select_candidates(
@@ -176,7 +176,7 @@ pub fn select_candidates(
         no_pair_is_listed_twice(found@),
 ```
 
-[`domain/src/candidate.rs:196-211`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L196-L211)
+[`domain/src/candidate.rs:196-211`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L196-L211)
 
 ```rust
 /// CAND-1: 候補の根拠は、範囲の決まりに合う一致だけ。
@@ -197,7 +197,7 @@ pub open spec fn every_candidate_has_a_usable_hit(
 }
 ```
 
-[`domain/src/candidate.rs:129-144`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L129-L144)
+[`domain/src/candidate.rs:129-144`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L129-L144)
 
 ```rust
 /// The occurrence counts. A product with a work drops a part of the work's own name; one without
@@ -218,7 +218,7 @@ pub open spec fn is_usable(
 }
 ```
 
-[`domain/src/candidate.rs:111-114`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L111-L114)
+[`domain/src/candidate.rs:111-114`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L111-L114)
 
 ```rust
 /// 短い語と英数字の語は、前後が単語の区切りのときだけ一致とする。
@@ -227,7 +227,7 @@ pub open spec fn stands_as_a_word(hit: Hit) -> bool {
 }
 ```
 
-[`domain/src/candidate.rs:88-91`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L88-L91)
+[`domain/src/candidate.rs:88-91`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L88-L91)
 
 ```rust
 /// A term this long or shorter counts only as a word of its own.
@@ -236,7 +236,7 @@ pub open spec fn longest_term_needing_boundary() -> int {
 }
 ```
 
-[`domain/src/candidate.rs:93-96`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L93-L96)
+[`domain/src/candidate.rs:93-96`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L93-L96)
 
 ```rust
 /// Without a work, a shorter full name is not looked for.
@@ -245,7 +245,7 @@ pub open spec fn shortest_name_without_a_work() -> int {
 }
 ```
 
-[`domain/src/candidate.rs:98-100`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L98-L100)
+[`domain/src/candidate.rs:98-100`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L98-L100)
 
 ```rust
 pub open spec fn length_of(span: Span) -> int {
@@ -253,7 +253,7 @@ pub open spec fn length_of(span: Span) -> int {
 }
 ```
 
-[`domain/src/candidate.rs:153-168`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L153-L168)
+[`domain/src/candidate.rs:153-168`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L153-L168)
 
 ```rust
 /// The occurrence is a reason to judge this character (or group): its own name, or for a
@@ -274,7 +274,7 @@ pub open spec fn supports(
 }
 ```
 
-[`domain/src/candidate.rs:146-151`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L146-L151)
+[`domain/src/candidate.rs:146-151`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L146-L151)
 
 ```rust
 /// The character `character` is in the group `group`.
@@ -630,7 +630,7 @@ Scenario: 数えない一致の候補は保存できない
 <summary>Scenario: 作品がある商品は、範囲の外の名前を探さない</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 作品がある商品は、範囲の外の名前を探さない
   Given 作品 A の商品の本文に、関係のない作品 B のキャラクター名がある
   When  候補を生成する
@@ -655,7 +655,7 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/candidates.rs:225-239`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L225-L239)
+[`app/src/candidates.rs:277-291`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L277-L291)
 
 ```rust
 pub async fn generate_candidates(generator: &mut Generator, product_id: &str) -> (outcome:
@@ -670,7 +670,7 @@ pub async fn generate_candidates(generator: &mut Generator, product_id: &str) ->
         ),
 ```
 
-[`domain/src/candidate.rs:282-299`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L282-L299)
+[`domain/src/candidate.rs:542-559`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L542-L559)
 
 ```rust
 pub fn select_candidates(
@@ -690,7 +690,7 @@ pub fn select_candidates(
         no_pair_is_listed_twice(found@),
 ```
 
-[`domain/src/candidate.rs:220-235`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L220-L235)
+[`domain/src/candidate.rs:220-235`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L220-L235)
 
 ```rust
 /// CAND-2: 範囲の決まりに合う一致が指すものは、すべて候補になる。
@@ -711,7 +711,7 @@ pub open spec fn every_usable_hit_has_its_candidates(
 }
 ```
 
-[`domain/src/candidate.rs:213-218`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L213-L218)
+[`domain/src/candidate.rs:213-218`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L213-L218)
 
 ```rust
 /// The pair is among the candidates.
@@ -722,7 +722,7 @@ pub open spec fn is_listed(found: Seq<Candidate>, group: bool, subject: Seq<char
 }
 ```
 
-[`domain/src/candidate.rs:116-122`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L116-L122)
+[`domain/src/candidate.rs:116-122`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L116-L122)
 
 ```rust
 pub open spec fn inside_a_longer_name(hit: Hit, hits: Seq<Hit>) -> bool {
@@ -734,7 +734,7 @@ pub open spec fn inside_a_longer_name(hit: Hit, hits: Seq<Hit>) -> bool {
 }
 ```
 
-[`domain/src/candidate.rs:102-109`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L102-L109)
+[`domain/src/candidate.rs:102-109`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L102-L109)
 
 ```rust
 /// `inner` lies within `outer` on the same line, and is shorter.
@@ -747,7 +747,7 @@ pub open spec fn strictly_inside(inner: Span, outer: Span) -> bool {
 }
 ```
 
-[`domain/src/candidate.rs:124-127`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L124-L127)
+[`domain/src/candidate.rs:124-127`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L124-L127)
 
 ```rust
 pub open spec fn part_of_a_work_name(hit: Hit, work_names: Seq<Span>) -> bool {
@@ -1048,7 +1048,7 @@ Scenario: 見つけた人を保存から落とさない
 <summary>Scenario: かなの隣の英字の名前を拾う</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: かなの隣の英字の名前を拾う
   Given 別名 miku と、本文の「初音miku」
   When  候補を生成する
@@ -1061,7 +1061,7 @@ Scenario: かなの隣の英字の名前を拾う
 <summary>Scenario: 空白と全角の違いがあっても拾う</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 空白と全角の違いがあっても拾う
   Given 登録名「後藤ひとり」と、本文の「後藤　ひとり」
   When  候補を生成する
@@ -1074,7 +1074,7 @@ Scenario: 空白と全角の違いがあっても拾う
 <summary>Scenario: 関連する作品と団体のメンバーを読む</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 関連する作品と団体のメンバーを読む
   Given 作品の関連作品にだけいるキャラクターと、範囲の団体のメンバー
   When  候補を生成する
@@ -1097,7 +1097,7 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/candidates.rs:225-239`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L225-L239)
+[`app/src/candidates.rs:277-291`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L277-L291)
 
 ```rust
 pub async fn generate_candidates(generator: &mut Generator, product_id: &str) -> (outcome:
@@ -1112,7 +1112,7 @@ pub async fn generate_candidates(generator: &mut Generator, product_id: &str) ->
         ),
 ```
 
-[`domain/src/candidate.rs:282-299`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L282-L299)
+[`domain/src/candidate.rs:542-559`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L542-L559)
 
 ```rust
 pub fn select_candidates(
@@ -1132,7 +1132,7 @@ pub fn select_candidates(
         no_pair_is_listed_twice(found@),
 ```
 
-[`domain/src/candidate.rs:237-254`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L237-L254)
+[`domain/src/candidate.rs:237-254`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L237-L254)
 
 ```rust
 /// CAND-3: 根拠は、そのキャラクターか団体を指す一致のうち、最も強いもの。
@@ -1155,7 +1155,7 @@ pub open spec fn the_evidence_is_the_strongest(
 }
 ```
 
-[`domain/src/candidate.rs:180-186`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L180-L186)
+[`domain/src/candidate.rs:180-186`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L180-L186)
 
 ```rust
 /// Lower is stronger: the kind of name first, then the product's name before its detail.
@@ -1167,7 +1167,7 @@ pub open spec fn strength(hit: Hit) -> int {
 }
 ```
 
-[`domain/src/candidate.rs:170-178`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L170-L178)
+[`domain/src/candidate.rs:170-178`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L170-L178)
 
 ```rust
 pub open spec fn kind_rank(kind: TermKind) -> int {
@@ -1459,7 +1459,7 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/candidates.rs:225-239`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L225-L239)
+[`app/src/candidates.rs:277-291`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L277-L291)
 
 ```rust
 pub async fn generate_candidates(generator: &mut Generator, product_id: &str) -> (outcome:
@@ -1474,7 +1474,7 @@ pub async fn generate_candidates(generator: &mut Generator, product_id: &str) ->
         ),
 ```
 
-[`domain/src/candidate.rs:418-433`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L418-L433)
+[`domain/src/candidate.rs:892-907`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L892-L907)
 
 ```rust
 pub fn plan_candidate_changes(stored: &Vec<StoredCandidate>, found: &Vec<Candidate>) -> (changes:
@@ -1494,7 +1494,7 @@ pub fn plan_candidate_changes(stored: &Vec<StoredCandidate>, found: &Vec<Candida
         nothing_is_changed_twice(changes@),
 ```
 
-[`domain/src/candidate.rs:316-327`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L316-L327)
+[`domain/src/candidate.rs:684-695`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L684-L695)
 
 ```rust
 /// CAND-4: 人が判定した行は、変えも消しもしない。
@@ -1621,7 +1621,7 @@ Scenario: 判定した行の更新は保存できない
 <summary>Scenario: 読んだ後に人が判定した行は、保存で変わらない</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 読んだ後に人が判定した行は、保存で変わらない
   Given 候補の読み込みの後で、人がその組を却下する
   When  候補を保存する
@@ -1634,7 +1634,7 @@ Scenario: 読んだ後に人が判定した行は、保存で変わらない
 <summary>Scenario: 人の判定の列は書かない</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 人の判定の列は書かない
   Given 判定のない候補の行
   When  候補を作り直す
@@ -1660,7 +1660,7 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/candidates.rs:225-239`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L225-L239)
+[`app/src/candidates.rs:277-291`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L277-L291)
 
 ```rust
 pub async fn generate_candidates(generator: &mut Generator, product_id: &str) -> (outcome:
@@ -1675,7 +1675,7 @@ pub async fn generate_candidates(generator: &mut Generator, product_id: &str) ->
         ),
 ```
 
-[`domain/src/candidate.rs:282-299`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L282-L299)
+[`domain/src/candidate.rs:542-559`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L542-L559)
 
 ```rust
 pub fn select_candidates(
@@ -1695,7 +1695,7 @@ pub fn select_candidates(
         no_pair_is_listed_twice(found@),
 ```
 
-[`domain/src/candidate.rs:418-433`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L418-L433)
+[`domain/src/candidate.rs:892-907`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L892-L907)
 
 ```rust
 pub fn plan_candidate_changes(stored: &Vec<StoredCandidate>, found: &Vec<Candidate>) -> (changes:
@@ -1715,7 +1715,7 @@ pub fn plan_candidate_changes(stored: &Vec<StoredCandidate>, found: &Vec<Candida
         nothing_is_changed_twice(changes@),
 ```
 
-[`domain/src/candidate.rs:256-261`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L256-L261)
+[`domain/src/candidate.rs:256-261`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L256-L261)
 
 ```rust
 /// CAND-5: 同じキャラクターか団体の候補は1件。
@@ -1726,7 +1726,7 @@ pub open spec fn no_pair_is_listed_twice(found: Seq<Candidate>) -> bool {
 }
 ```
 
-[`domain/src/candidate.rs:346-362`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L346-L362)
+[`domain/src/candidate.rs:714-730`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L714-L730)
 
 ```rust
 /// Each change is one the rows and the candidates call for: a new pair is inserted, a saved pair
@@ -1748,7 +1748,7 @@ pub open spec fn each_change_fits_the_rows(
 }
 ```
 
-[`domain/src/candidate.rs:304-307`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L304-L307)
+[`domain/src/candidate.rs:672-675`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L672-L675)
 
 ```rust
 /// The saved row and the candidate are the same character or group.
@@ -1757,7 +1757,7 @@ pub open spec fn same_pair(row: StoredCandidate, candidate: Candidate) -> bool {
 }
 ```
 
-[`domain/src/candidate.rs:364-377`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L364-L377)
+[`domain/src/candidate.rs:744-752`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L744-L752)
 
 ```rust
 /// Every candidate is written, unless a person already judged its row.
@@ -1767,16 +1767,27 @@ pub open spec fn every_candidate_is_saved(
     changes: Seq<CandidateChange>,
 ) -> bool {
     forall|f: int|
-        0 <= f < found.len() ==> (exists|c: int|
-            0 <= c < changes.len() && written(#[trigger] changes[c]) == Some(f)) || (exists|r: int|
-            0 <= r < stored.len() && (#[trigger] stored[r]).judged && same_pair(
-                stored[r],
-                #[trigger] found[f],
-            ))
+        0 <= f < found.len() ==> is_saved_or_judged(stored, #[trigger] found[f], changes, f)
 }
 ```
 
-[`domain/src/candidate.rs:379-389`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L379-L389)
+[`domain/src/candidate.rs:732-742`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L732-L742)
+
+```rust
+/// The candidate is in a change, or a person judged the row of its pair.
+pub open spec fn is_saved_or_judged(
+    stored: Seq<StoredCandidate>,
+    candidate: Candidate,
+    changes: Seq<CandidateChange>,
+    f: int,
+) -> bool {
+    (exists|c: int| 0 <= c < changes.len() && written(#[trigger] changes[c]) == Some(f)) || (
+    exists|r: int|
+        0 <= r < stored.len() && (#[trigger] stored[r]).judged && same_pair(stored[r], candidate))
+}
+```
+
+[`domain/src/candidate.rs:754-764`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L754-L764)
 
 ```rust
 /// Every row no person judged, and no longer found, is deleted.
@@ -1792,7 +1803,7 @@ pub open spec fn every_stale_row_is_deleted(
 }
 ```
 
-[`domain/src/candidate.rs:391-398`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L391-L398)
+[`domain/src/candidate.rs:766-773`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L766-L773)
 
 ```rust
 /// No row and no candidate is in two changes.
@@ -1805,7 +1816,7 @@ pub open spec fn nothing_is_changed_twice(changes: Seq<CandidateChange>) -> bool
 }
 ```
 
-[`domain/src/candidate.rs:329-336`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L329-L336)
+[`domain/src/candidate.rs:697-704`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L697-L704)
 
 ```rust
 /// The candidate that a change writes, and the row it touches.
@@ -1818,7 +1829,7 @@ pub open spec fn written(change: CandidateChange) -> Option<int> {
 }
 ```
 
-[`domain/src/candidate.rs:338-344`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L338-L344)
+[`domain/src/candidate.rs:706-712`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L706-L712)
 
 ```rust
 pub open spec fn touched(change: CandidateChange) -> Option<int> {
@@ -2395,7 +2406,7 @@ Scenario: 同じ候補の2回の追加は保存できない
 <summary>Scenario: 読んだ後に同じ組が追加されても1件のまま</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 読んだ後に同じ組が追加されても1件のまま
   Given 読み込みの後で、人が同じ組の行を追加する
   When  候補を保存する
@@ -2421,7 +2432,7 @@ flowchart LR
 
 **Formal spec**
 
-[`app/src/candidates.rs:225-239`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L225-L239)
+[`app/src/candidates.rs:277-291`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L277-L291)
 
 ```rust
 pub async fn generate_candidates(generator: &mut Generator, product_id: &str) -> (outcome:
@@ -2436,7 +2447,7 @@ pub async fn generate_candidates(generator: &mut Generator, product_id: &str) ->
         ),
 ```
 
-[`app/src/candidates.rs:143-155`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L143-L155)
+[`app/src/candidates.rs:151-163`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L151-L163)
 
 ```rust
 /// CAND-6: 戻り値は実行した操作と一致し、「成功」はコミットできたときだけ返す。
@@ -2454,7 +2465,7 @@ pub open spec fn the_generate_outcome_reports_the_steps_that_ran(
 }
 ```
 
-[`app/src/candidates.rs:116-127`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L116-L127)
+[`app/src/candidates.rs:124-135`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L124-L135)
 
 ```rust
 /// The outside steps each outcome stands for.
@@ -2471,7 +2482,7 @@ pub open spec fn the_generate_steps_of_the_outcome(
 }
 ```
 
-[`app/src/candidates.rs:129-141`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L129-L141)
+[`app/src/candidates.rs:137-149`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L137-L149)
 
 ```rust
 /// One load, then one save of what the rules allow, ending as `committed` says.
@@ -2489,7 +2500,7 @@ pub open spec fn saved_what_the_rules_allow(
 }
 ```
 
-[`app/src/candidates.rs:99-114`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L99-L114)
+[`app/src/candidates.rs:107-122`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L107-L122)
 
 ```rust
 /// What one save may write: the candidates the rules choose from what was read, and the writes
@@ -2510,7 +2521,7 @@ pub open spec fn what_is_saved_follows_the_candidate_rules(
 }
 ```
 
-[`domain/src/candidate.rs:263-275`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L263-L275)
+[`domain/src/candidate.rs:263-275`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L263-L275)
 
 ```rust
 /// All of the rules for the candidates of one product.
@@ -2528,7 +2539,7 @@ pub open spec fn candidates_follow_the_rules(
 }
 ```
 
-[`domain/src/candidate.rs:400-411`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L400-L411)
+[`domain/src/candidate.rs:775-786`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L775-L786)
 
 ```rust
 /// All of the rules for bringing the saved rows up to the candidates.
@@ -2545,24 +2556,25 @@ pub open spec fn changes_follow_the_candidate_rules(
 }
 ```
 
-[`app/src/candidates.rs:157-185`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L157-L185)
+[`app/src/candidates.rs:165-194`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L165-L194)
 
 ```rust
-// TRUSTED: planning stub. To be, all from one snapshot of the database:
+// TRUSTED: all from one snapshot of the database (candidate_store.rs, matching.rs):
 // - The scope of a product with a work: that work and the works related to it (one step of
 //   `work_relations`). Characters whose primary work, or a row of `character_works`, is in the
 //   scope; the groups of those works; every `group_members` row of those groups. Names looked for:
 //   full names, aliases, given names, family names and group names. `work_names` holds every place
 //   the name or a nickname of a work in the scope occurs.
 // - Without a work: the full name of every character, nothing else; `work_names` and `members` are
-//   empty.
+//   empty. Names under three characters, which the rules never count there, are left out. The
+//   names are read again after each committed import, the only thing that changes them.
 // - The product's name and text, line by line. Names and lines are normalized alike (NFKC, white
 //   space removed, lower case); a match never crosses lines. Every occurrence is reported,
 //   overlaps included, with the registered name, its kind and its character or group, and
 //   `on_boundary` and `latin` as `Hit` defines them.
 // - `stored`: every saved candidate of the product. `made_from`: what was read.
-// The `ensures` states none of this; tests on PostgreSQL and on fixed texts check it, with a
-// Latin name right next to kana among them.
+// The `ensures` states none of this; tests on PostgreSQL and on fixed texts check it
+// (tests/candidates.rs), with a Latin name right next to kana among them.
 #[verifier::external_body]
 pub async fn load_material(generator: &mut Generator, product_id: &str) -> (material: Option<
     Material,
@@ -2578,7 +2590,7 @@ pub async fn load_material(generator: &mut Generator, product_id: &str) -> (mate
         the_material_is_well_formed(material),
 ```
 
-[`app/src/candidates.rs:67-74`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L67-L74)
+[`app/src/candidates.rs:75-82`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L75-L82)
 
 ```rust
 /// What the adapter promises about what it read.
@@ -2591,7 +2603,7 @@ pub open spec fn the_material_is_well_formed(material: Option<Material>) -> bool
 }
 ```
 
-[`domain/src/candidate.rs:188-194`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L188-L194)
+[`domain/src/candidate.rs:188-194`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L188-L194)
 
 ```rust
 /// Every span starts no later than it ends.
@@ -2603,7 +2615,7 @@ pub open spec fn every_span_is_in_order(hits: Seq<Hit>, work_names: Seq<Span>) -
 }
 ```
 
-[`domain/src/candidate.rs:309-314`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L309-L314)
+[`domain/src/candidate.rs:677-682`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/domain/src/candidate.rs#L677-L682)
 
 ```rust
 /// The database keeps one row for each pair.
@@ -2614,7 +2626,7 @@ pub open spec fn no_two_stored_rows_share_a_pair(stored: Seq<StoredCandidate>) -
 }
 ```
 
-[`app/src/candidates.rs:76-84`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L76-L84)
+[`app/src/candidates.rs:84-92`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L84-L92)
 
 ```rust
 /// The load was recorded with the product asked for and what was read.
@@ -2628,15 +2640,17 @@ pub open spec fn the_material_load_was_recorded(
 }
 ```
 
-[`app/src/candidates.rs:190-217`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L190-L217)
+[`app/src/candidates.rs:218-247`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L218-L247)
 
 ```rust
-// TRUSTED: planning stub. To be: in one transaction, writes the changes of this product, each with
+// TRUSTED: in one transaction, writes the changes of this product, each with
 // the term, kind and field of `material.hits[found[..].hit]`, and records `material.made_from` as it
 // is, reading nothing again. It never writes the judgement columns. An insert whose pair got a row
 // meanwhile does nothing, and updates and deletes touch only rows that still have no judgement, so
-// what a person decides between the load and the save stays. It returns true only when the commit
-// was confirmed. The `ensures` states none of this; tests on PostgreSQL check it.
+// what a person decides between the load and the save stays. When another making of the same
+// product was saved in between, it writes nothing and returns false. It returns true only when the commit
+// was confirmed; false after a lost answer to COMMIT leaves the outcome unknown (candidate_store.rs).
+// The `ensures` states none of this; tests on PostgreSQL check it (tests/candidates.rs).
 #[verifier::external_body]
 pub async fn save_candidates(
     generator: &mut Generator,
@@ -2660,7 +2674,7 @@ pub async fn save_candidates(
         ),
 ```
 
-[`app/src/candidates.rs:86-97`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L86-L97)
+[`app/src/candidates.rs:94-105`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L94-L105)
 
 ```rust
 /// The save was recorded with what it wrote and whether it was committed.
@@ -3088,7 +3102,7 @@ Scenario: 団体、メンバー、追加、更新、削除がそろった保存�
 <summary>Scenario: 保存に失敗したら成功を返さない</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 保存に失敗したら成功を返さない
   Given 保存の途中でエラーになる DB
   When  候補を生成する
@@ -3102,7 +3116,7 @@ Scenario: 保存に失敗したら成功を返さない
 <summary>Scenario: 0件でも保存して記録する</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 0件でも保存して記録する
   Given 名前が1つも一致しない商品
   When  候補を生成する
@@ -3115,7 +3129,7 @@ Scenario: 0件でも保存して記録する
 <summary>Scenario: 変わった商品だけを作り直す</summary>
 
 ```gherkin
-@integration @planned
+@integration @passed
 Scenario: 変わった商品だけを作り直す
   Given 候補を作った後で、名前が変わった商品と、何も変わらない商品
   When  もう一度 `worker generate-candidates` を実行する
@@ -3182,6 +3196,9 @@ Shared vocabulary for humans and agents.
 
 **every_candidate_is_saved**:
 判定した行の組を除き、すべての候補を書くこと。
+
+**is_saved_or_judged**:
+1つの候補を書く変更があるか、その組を人が判定済みであること。
 
 **every_stale_row_is_deleted**:
 候補にない未判定の行を、すべて消すこと。
@@ -3279,21 +3296,12 @@ _Avoid_: SPOT
 ## Trusted Computing Base
 
 **load_material** *(assumed)*:
-DB の同じ時点から、範囲の名前の一致をすべて返し、正規化と区切りを正しく判定します。一括検索、Sudachi、SQL を含みます。 → [`load_material`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L173)
+DB の同じ時点から、範囲の名前の一致をすべて返し、正規化と区切りを正しく判定します。一括検索、Sudachi、SQL を含みます。 → [`load_material`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L182)
 
 **save_candidates** *(assumed)*:
-変更を1つのトランザクションで書きます。判定の列と判定した行は書きません。 → [`save_candidates`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L197)
+変更を1つのトランザクションで書きます。判定の列と判定した行は書きません。 → [`save_candidates`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L227)
 
 **Generator** *(assumed)*:
-外への操作は、この型を通る操作だけです。操作の記録は証明の中にだけあります。 → [`Generator`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L58)
-
-**select_candidates** *(assumed)*:
-証明するまでの仮置きです。契約どおりに候補を返すと仮定しています。証明で外します。 → [`select_candidates`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L282)
-
-**plan_candidate_changes** *(assumed)*:
-証明するまでの仮置きです。契約どおりに変更を返すと仮定しています。証明で外します。 → [`plan_candidate_changes`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/domain/src/candidate.rs#L418)
-
-**generate_candidates** *(assumed)*:
-証明するまでの仮置きです。証明で外します。 → [`generate_candidates`](https://github.com/blue-jam/rainbowshoes-v2/blob/38daf1b4546e0d4d4ed9cf4ed6da4de531579944/crates/app/src/candidates.rs#L225)
+外への操作は、この型を通る操作だけです。操作の記録は証明の中にだけあります。 → [`Generator`](https://github.com/blue-jam/rainbowshoes-v2/blob/548c384d5ca3de0475e4420cda5422bedb42f9d3/crates/app/src/candidates.rs#L63)
 
 </details>

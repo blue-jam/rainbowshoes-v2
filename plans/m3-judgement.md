@@ -2,7 +2,7 @@
 
 Status: 全体の順番と PLAN の変更は承認済み(2026-12-30)。段階ごとの詳しい仕様は、その段階で承認を取る
 
-商品ごとに、写っている、または対象のキャラクターを自動で付けます。最初に作るのは [候補生成](m3-candidates.md) です。調査の根拠は [research/m3-candidates.md](../research/m3-candidates.md) にあります。今回は計画だけで、実装と証明はしていません。
+商品ごとに、写っている、または対象のキャラクターを自動で付けます。最初に作るのは [候補生成](m3-candidates.md) です。調査の根拠は [research/m3-candidates.md](../research/m3-candidates.md) にあります。候補生成は実装と証明が済み、残りは計画だけです。
 
 ```mermaid
 flowchart LR
