@@ -115,7 +115,7 @@ pub struct Detail {
 }
 
 /// Elements whose content starts and ends a line.
-const BLOCKS: [&str; 40] = [
+const BLOCKS: [&str; 41] = [
     "address",
     "article",
     "aside",
@@ -154,6 +154,7 @@ const BLOCKS: [&str; 40] = [
     "table",
     "tbody",
     "tfoot",
+    "thead",
     "tr",
     "ul",
 ];
@@ -168,9 +169,16 @@ pub fn product_page(html: &str) -> anyhow::Result<Detail> {
     // The `div` of the description that the company's block is, when inside it.
     let mut company = None;
     let mut in_code = false;
+    // How many `template`s are open. Nothing in one is part of the page, whatever it looks like.
+    let mut in_template = 0_usize;
     let mut found = false;
     for token in tokens(html) {
         match token {
+            Token::StartTag(tag) if tag.name.as_slice() == b"template" => in_template += 1,
+            Token::EndTag(tag) if tag.name.as_slice() == b"template" => {
+                in_template = in_template.saturating_sub(1);
+            }
+            _ if in_template > 0 => {}
             Token::StartTag(tag) => {
                 let name = tag.name.as_slice();
                 if name == b"meta" && attribute(&tag, "property").as_deref() == Some("og:url") {
@@ -249,10 +257,7 @@ pub fn product_page(html: &str) -> anyhow::Result<Detail> {
 
 /// Whether a browser with scripts shows none of what the element holds.
 fn is_not_shown(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b"script" | b"style" | b"noscript" | b"template" | b"iframe"
-    )
+    matches!(name, b"script" | b"style" | b"noscript" | b"iframe")
 }
 
 /// What the start or the end of an element puts between two texts.

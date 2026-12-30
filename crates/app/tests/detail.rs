@@ -542,6 +542,10 @@ fn each_block_element_ends_its_line() {
         ),
         ("前<noscript><p>隠す</p></noscript>後", "前後"),
         ("前<iframe><p>隠す</p></iframe>後", "前後"),
+        ("前<template><div>隠す</div></template>後", "前後"),
+        ("前<template><script></script>隠す</template>後", "前後"),
+        ("前<template><style>a{}</style>隠す</template>後", "前後"),
+        ("前<template><template></template>隠す</template>後", "前後"),
         (
             "一<h3>二</h3>三<section>四</section>五",
             "一\n二\n三\n四\n五",
@@ -773,4 +777,18 @@ async fn the_work_visited_longest_ago_comes_first(pool: PgPool) {
         panic!("no work was chosen");
     };
     assert_eq!(title_ids, "2");
+}
+
+#[test]
+fn nothing_in_a_template_is_the_page() {
+    let template = "<template><div class=\"detailNote\">ひな形</div>\
+         <meta property=\"og:url\" content=\"/products/detail/2\"></template>";
+    let html = page("1", "本文")
+        .replace("<header>", &format!("{template}<header>"))
+        .replace("</body>", &format!("{template}</body>"));
+    let detail = amnibus::product_page(&html).unwrap();
+    assert_eq!(
+        (detail.product_id.as_str(), detail.text.as_str()),
+        ("1", "本文")
+    );
 }
