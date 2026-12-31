@@ -1,4 +1,4 @@
-Status: draft
+Status: ready to prove
 
 # M3-4: 確認画面と評価データ
 
@@ -42,7 +42,7 @@ Status: draft
 <details>
 <summary>Formal spec</summary>
 
-[Planned crates/app/src/admin.rs (baseline router: crates/app/src/http.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/http.rs#L13-L21)
+[crates/app/src/admin.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/app/src/admin.rs#L178-L192)
 
 ```rust
 pub async fn require_admin_basic_auth(
@@ -58,7 +58,7 @@ pub async fn require_admin_basic_auth(
 ;
 ```
 
-[Planned crates/app/src/admin.rs external_body forwarding gate (baseline: crates/app/src/http.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/http.rs#L13-L21)
+[crates/app/src/admin.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/app/src/admin.rs#L158-L174)
 
 ```rust
 // TRUSTED: invokes axum::middleware::Next::run(req) once and returns its Response unmodified.
@@ -77,7 +77,7 @@ async fn forward_authenticated_admin_request(
 ;
 ```
 
-[Planned crates/domain/src/review.rs shared bucket resolver & page selector (baseline: crates/domain/src/lib.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/domain/src/lib.rs#L1-L11)
+[crates/domain/src/review.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/domain/src/review.rs#L366-L385)
 
 ```rust
 pub fn resolve_work_bucket(
@@ -100,7 +100,7 @@ pub fn resolve_work_bucket(
 ;
 ```
 
-[Planned crates/domain/src/review.rs page selector (baseline: crates/domain/src/lib.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/domain/src/lib.rs#L1-L11)
+[crates/domain/src/review.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/domain/src/review.rs#L390-L418)
 
 ```rust
 pub fn select_evaluation_records_page(
@@ -130,7 +130,7 @@ pub fn select_evaluation_records_page(
 ;
 ```
 
-[Planned crates/app/src/admin.rs verified evaluation handler (baseline: crates/app/src/http.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/http.rs#L13-L25)
+[crates/app/src/admin.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/app/src/admin.rs#L195-L205)
 
 ```rust
 pub async fn get_evaluation_records(
@@ -488,7 +488,7 @@ flowchart LR
 
 **Formal spec**
 
-[Planned crates/app/src/admin.rs (baseline router: crates/app/src/http.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/http.rs#L13-L21)
+[crates/app/src/admin.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/app/src/admin.rs#L178-L192)
 
 ```rust
 pub async fn require_admin_basic_auth(
@@ -503,7 +503,7 @@ pub async fn require_admin_basic_auth(
 ;
 ```
 
-[Planned crates/app/src/admin.rs external_body forwarding gate (baseline: crates/app/src/http.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/http.rs#L13-L21)
+[crates/app/src/admin.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/app/src/admin.rs#L158-L174)
 
 ```rust
 // TRUSTED: invokes axum::middleware::Next::run(req) once and returns its Response unmodified.
@@ -881,6 +881,45 @@ Scenario: 不正Content-TypeとWeb Origin不一致の拒否
 
 </details>
 
+<details>
+<summary>Scenario: 未認証要求は転送せず401を返す(spot)</summary>
+
+```gherkin
+@test @proved @spot_unauthorized_request_returns_401_without_forwarding
+Scenario: 未認証要求は転送せず401を返す(spot)
+  Given Basic 資格情報が一致しない要求
+  When unauthorized_request_returns_401_without_forwarding を評価する
+  Then 401 Basic チャレンジ付きかつ未転送の応答のみが契約を満たす
+```
+
+</details>
+
+<details>
+<summary>Scenario: 未認証要求が転送される誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_unauth_forwarded_rejected
+Scenario: 未認証要求が転送される誤答を弾く(refute)
+  Given Basic 資格情報が一致しない要求が転送された応答
+  When unauthorized_request_returns_401_without_forwarding の成立を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 未認証要求が401以外を返す誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_unauth_non_401_rejected
+Scenario: 未認証要求が401以外を返す誤答を弾く(refute)
+  Given Basic 資格情報が一致しない要求に対する 401 以外の応答
+  When unauthorized_request_returns_401_without_forwarding の成立を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
 </details>
 
 <details>
@@ -897,7 +936,7 @@ flowchart LR
 
 **Formal spec**
 
-[Planned crates/app/src/admin.rs (baseline router: crates/app/src/http.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/http.rs#L13-L21)
+[crates/app/src/admin.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/app/src/admin.rs#L178-L192)
 
 ```rust
 pub async fn require_admin_basic_auth(
@@ -1228,6 +1267,32 @@ Scenario: 認証成功時の一覧取得
 
 </details>
 
+<details>
+<summary>Scenario: 認証済み要求は後続ハンドラーへ転送する(spot)</summary>
+
+```gherkin
+@test @proved @spot_authorized_request_is_forwarded
+Scenario: 認証済み要求は後続ハンドラーへ転送する(spot)
+  Given Basic 資格情報が一致する要求
+  When authorized_request_is_forwarded を評価する
+  Then 転送済み応答のみが契約を満たす
+```
+
+</details>
+
+<details>
+<summary>Scenario: 認証済み要求が転送されない誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_auth_not_forwarded_rejected
+Scenario: 認証済み要求が転送されない誤答を弾く(refute)
+  Given Basic 資格情報が一致する要求が転送されない応答
+  When authorized_request_is_forwarded の成立を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
 </details>
 
 <details>
@@ -1246,7 +1311,7 @@ flowchart LR
 
 **Formal spec**
 
-[Planned crates/app/src/admin.rs (baseline router: crates/app/src/http.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/http.rs#L13-L21)
+[crates/app/src/admin.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/app/src/admin.rs#L178-L192)
 
 ```rust
 pub async fn require_admin_basic_auth(
@@ -1260,7 +1325,7 @@ pub async fn require_admin_basic_auth(
 ;
 ```
 
-[Planned crates/domain/src/review.rs shared bucket resolver & page selector (baseline: crates/domain/src/lib.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/domain/src/lib.rs#L1-L11)
+[crates/domain/src/review.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/domain/src/review.rs#L366-L385)
 
 ```rust
 pub fn resolve_work_bucket(
@@ -1283,7 +1348,7 @@ pub fn resolve_work_bucket(
 ;
 ```
 
-[Planned crates/domain/src/review.rs page selector (baseline: crates/domain/src/lib.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/domain/src/lib.rs#L1-L11)
+[crates/domain/src/review.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/domain/src/review.rs#L390-L418)
 
 ```rust
 pub fn select_evaluation_records_page(
@@ -1313,7 +1378,7 @@ pub fn select_evaluation_records_page(
 ;
 ```
 
-[Planned crates/app/src/admin.rs verified evaluation handler (baseline: crates/app/src/http.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/http.rs#L13-L25)
+[crates/app/src/admin.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/app/src/admin.rs#L195-L205)
 
 ```rust
 pub async fn get_evaluation_records(
@@ -1728,6 +1793,422 @@ Scenario: 既存キャラクターの重複追加は409を返す
 
 </details>
 
+<details>
+<summary>Scenario: 生クエリ文字列の抽象ビュー変換(spot)</summary>
+
+```gherkin
+@test @proved @spot_raw_query_view
+Scenario: 生クエリ文字列の抽象ビュー変換(spot)
+  Given None と Some のクエリ文字列
+  When raw_query_view を評価する
+  Then None は None、Some は文字列ビューへ写像される
+```
+
+</details>
+
+<details>
+<summary>Scenario: 評価ハンドラーの400と500分岐(spot)</summary>
+
+```gherkin
+@test @proved @spot_evaluation_handler_400_and_500_branches
+Scenario: 評価ハンドラーの400と500分岐(spot)
+  Given 不正クエリおよび DB スナップショット失敗状態
+  When evaluation_handler_returns_400_500_or_verified_200_page を評価する
+  Then クエリ不正は 400、DB 失敗は 500 のみが契約を満たす
+```
+
+</details>
+
+<details>
+<summary>Scenario: 評価ハンドラーの200分岐(spot)</summary>
+
+```gherkin
+@test @proved @spot_evaluation_handler_200_branch
+Scenario: 評価ハンドラーの200分岐(spot)
+  Given 有効クエリと読み込み済みスナップショット
+  When evaluation_handler_returns_400_500_or_verified_200_page を評価する
+  Then REVIEW-1 適合ページを返す 200 応答のみが契約を満たす
+```
+
+</details>
+
+<details>
+<summary>Scenario: 評価スナップショットの前提条件検証(spot)</summary>
+
+```gherkin
+@test @proved @spot_snapshot_is_well_formed
+Scenario: 評価スナップショットの前提条件検証(spot)
+  Given 昇順・一意なスナップショットと重複・逆順を含む不正スナップショット
+  When snapshot_is_well_formed を評価する
+  Then 整形式なスナップショットのみ真となる
+```
+
+</details>
+
+<details>
+<summary>Scenario: 不正クエリで400以外を返す誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_invalid_query_non_400_rejected
+Scenario: 不正クエリで400以外を返す誤答を弾く(refute)
+  Given パース不能なクエリに対する 400 以外の応答
+  When evaluation_handler_returns_400_500_or_verified_200_page の成立を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: DB読込失敗で500以外を返す誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_db_error_non_500_rejected
+Scenario: DB読込失敗で500以外を返す誤答を弾く(refute)
+  Given DB スナップショット失敗に対する 500 以外の応答
+  When evaluation_handler_returns_400_500_or_verified_200_page の成立を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: limit範囲外で200を返す誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_out_of_range_limit_200_rejected
+Scenario: limit範囲外で200を返す誤答を弾く(refute)
+  Given limit=0 のクエリに対する 200 応答
+  When evaluation_handler_returns_400_500_or_verified_200_page の成立を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 未完了商品を含む200応答の誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_invalid_page_200_rejected
+Scenario: 未完了商品を含む200応答の誤答を弾く(refute)
+  Given pending 商品を含む 200 応答
+  When evaluation_handler_returns_400_500_or_verified_200_page の成立を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 未整列スナップショットの誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_unsorted_snapshot_rejected
+Scenario: 未整列スナップショットの誤答を弾く(refute)
+  Given product_id が降順のスナップショット
+  When snapshot_is_well_formed の成立を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 重複手動バケットスナップショットの誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_duplicate_manual_bucket_snapshot_rejected
+Scenario: 重複手動バケットスナップショットの誤答を弾く(refute)
+  Given 同一 work_id が重複する manual_buckets を持つスナップショット
+  When snapshot_is_well_formed の成立を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 重複作品商品数スナップショットの誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_duplicate_work_count_snapshot_rejected
+Scenario: 重複作品商品数スナップショットの誤答を弾く(refute)
+  Given 同一 work_id が重複する work_counts を持つスナップショット
+  When snapshot_is_well_formed の成立を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: バケット決定と上限の定数仕様(spot)</summary>
+
+```gherkin
+@test @proved @spot_constants_match_specification
+Scenario: バケット決定と上限の定数仕様(spot)
+  Given FNV-1a 定数と評価バケットしきい値定数
+  When 定数値を検証する
+  Then 承認済み仕様の定数と完全に一致する
+```
+
+</details>
+
+<details>
+<summary>Scenario: FNV-1a 64bitのバイト列決定性(spot)</summary>
+
+```gherkin
+@test @proved @spot_fnv1a_64_step_and_work_id_byte_level
+Scenario: FNV-1a 64bitのバイト列決定性(spot)
+  Given 16 バイト UUID ベクトル
+  When fnv1a_64_step と fnv1a_64_work_id を評価する
+  Then 既知テストベクトルおよび mod 100 境界値と一致する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 自動バケット決定の境界条件(spot)</summary>
+
+```gherkin
+@test @proved @spot_auto_work_bucket_boundaries
+Scenario: 自動バケット決定の境界条件(spot)
+  Given hash % 100 の 19/20 境界と商品数の 19/20 境界
+  When auto_work_bucket を評価する
+  Then exclude_from_training・popular・few_shot が境界どおり分類される
+```
+
+</details>
+
+<details>
+<summary>Scenario: 手動バケットと作品商品数の検索ヘルパ(spot)</summary>
+
+```gherkin
+@test @proved @spot_lookup_helpers_manual_and_work_counts
+Scenario: 手動バケットと作品商品数の検索ヘルパ(spot)
+  Given 空列・先頭一致・後方一致・未登録の入力列
+  When find_manual_bucket と find_work_product_count を評価する
+  Then 未登録時は None および 0 を返し一致時は登録値を返す
+```
+
+</details>
+
+<details>
+<summary>Scenario: バケット解決のNone・手動優先・自動決定(spot)</summary>
+
+```gherkin
+@test @proved @spot_resolved_work_bucket_none_manual_and_auto
+Scenario: バケット解決のNone・手動優先・自動決定(spot)
+  Given work_id なし・手動上書きあり・自動決定のみの入力
+  When resolved_bucket_matches_manual_override_or_auto_rule を評価する
+  Then 手動上書きが自動分類より優先され None は null となる
+```
+
+</details>
+
+<details>
+<summary>Scenario: 一意性・昇順・limit範囲の前提条件(spot)</summary>
+
+```gherkin
+@test @proved @spot_preconditions_uniqueness_sorting_and_limit
+Scenario: 一意性・昇順・limit範囲の前提条件(spot)
+  Given 境界値 0/1/500/501 と重複・逆順列
+  When 前提条件 spec 関数群を評価する
+  Then 正当な入力のみ真となり境界外・重複・逆順は偽となる
+```
+
+</details>
+
+<details>
+<summary>Scenario: バケットフィルタとカーソル適格性(spot)</summary>
+
+```gherkin
+@test @proved @spot_bucket_filter_cursor_and_eligibility
+Scenario: バケットフィルタとカーソル適格性(spot)
+  Given Any/NoWork/各バケットフィルタとカーソル境界
+  When bucket_matches_filter と product_is_eligible_for_evaluation を評価する
+  Then completed・cursor 超過・フィルタ一致の商品のみ適格となる
+```
+
+</details>
+
+<details>
+<summary>Scenario: 混在データのページ選択とsource_index保持(spot)</summary>
+
+```gherkin
+@test @proved @spot_page_selection_filters_and_source_index
+Scenario: 混在データのページ選択とsource_index保持(spot)
+  Given pending・completed・作品未付与・手動上書き混在の商品列
+  When eligible_evaluation_products_from を評価する
+  Then 適格商品のみが元の source_index 付きで昇順に選ばれる
+```
+
+</details>
+
+<details>
+<summary>Scenario: limit一致・超過時のページングとnext_cursor(spot)</summary>
+
+```gherkin
+@test @proved @spot_page_selection_exact_limit_vs_overflow_and_next_cursor
+Scenario: limit一致・超過時のページングとnext_cursor(spot)
+  Given 件数が limit 未満・ちょうど・超過となる適格商品列
+  When evaluation_page_contains_only_completed_matching_products_in_order を評価する
+  Then 超過時のみ末尾 product_id が next_cursor に設定される
+```
+
+</details>
+
+<details>
+<summary>Scenario: hash mod 100 == 20 を除外扱いする誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_hash_percent_20_not_excluded
+Scenario: hash mod 100 == 20 を除外扱いする誤答を弾く(refute)
+  Given hash % 100 == 20 の work_id
+  When ExcludeFromTraining と主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 商品数19をpopular扱いする誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_count_19_not_popular
+Scenario: 商品数19をpopular扱いする誤答を弾く(refute)
+  Given 商品数 19 の作品
+  When Popular と主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 手動上書きを無視する誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_manual_override_beats_auto
+Scenario: 手動上書きを無視する誤答を弾く(refute)
+  Given 手動上書き Popular がある作品
+  When 自動分類 ExcludeFromTraining を返すと主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: work_id Noneにバケットを付ける誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_none_work_id_has_no_bucket
+Scenario: work_id Noneにバケットを付ける誤答を弾く(refute)
+  Given work_id が None の商品
+  When 自動バケット FewShot を返すと主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: limit 0 を許可する誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_limit_zero_rejected
+Scenario: limit 0 を許可する誤答を弾く(refute)
+  Given limit = 0
+  When evaluation_limit_is_in_range(0) を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: limit 501 を許可する誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_limit_501_rejected
+Scenario: limit 501 を許可する誤答を弾く(refute)
+  Given limit = 501
+  When evaluation_limit_is_in_range(501) を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: pending商品を含める誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_pending_product_not_selected
+Scenario: pending商品を含める誤答を弾く(refute)
+  Given pending 商品を含む評価ページ
+  When REVIEW-1 適合を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: cursorと同値のproduct_idを含める誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_cursor_equal_not_selected
+Scenario: cursorと同値のproduct_idを含める誤答を弾く(refute)
+  Given product_id == cursor
+  When product_is_after_cursor の成立を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: limitちょうどでnext_cursorを返す誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_exact_limit_has_no_next_cursor
+Scenario: limitちょうどでnext_cursorを返す誤答を弾く(refute)
+  Given 適格件数 == limit で next_cursor が Some のページ
+  When REVIEW-1 適合を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 件数超過でnext_cursorがNoneの誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_overflow_requires_next_cursor
+Scenario: 件数超過でnext_cursorがNoneの誤答を弾く(refute)
+  Given 適格件数 > limit で next_cursor が None のページ
+  When REVIEW-1 適合を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: source_indexずれの誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_wrong_source_index_rejected
+Scenario: source_indexずれの誤答を弾く(refute)
+  Given 元の位置と異なる source_index を持つページ
+  When REVIEW-1 適合を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
+<details>
+<summary>Scenario: 逆順ページの誤答を弾く(refute)</summary>
+
+```gherkin
+@test @proved @refute_out_of_order_page_rejected
+Scenario: 逆順ページの誤答を弾く(refute)
+  Given product_id が降順に並んだページ
+  When REVIEW-1 適合を主張する
+  Then Verus 検証が反証して拒否する
+```
+
+</details>
+
 </details>
 
 <details>
@@ -1743,7 +2224,7 @@ flowchart LR
 
 **Formal spec**
 
-[Planned crates/app/src/admin.rs (baseline router: crates/app/src/http.rs)](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/http.rs#L13-L21)
+[crates/app/src/admin.rs](https://github.com/blue-jam/rainbowshoes-v2/blob/3c77ced9b9819339631b457bca66ec8b4ca9bf9d/crates/app/src/admin.rs#L178-L192)
 
 ```rust
 pub async fn require_admin_basic_auth(
