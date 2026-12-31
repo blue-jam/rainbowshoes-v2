@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::ensure;
 
-use super::assemble::{Cast, Folding, ListLinks, Titles, article_works, assemble};
+use super::assemble::{Cast, Folding, ListLinks, Titles, agency_articles, article_works, assemble};
 use super::http::PoliteClient;
 use super::{Masters, dump, wikidata};
 
@@ -33,13 +33,26 @@ pub async fn fetch(client: &PoliteClient, sources: &Sources) -> anyhow::Result<M
     ensure!(!data.works.is_empty(), "Wikidata listed no works");
 
     let folding = Folding::new(&data);
-    let articles = article_works(&data, &folding);
+    let mut articles = article_works(&data, &folding);
+    let agencies = agency_articles(&data, &folding);
+    for (article, works) in &agencies {
+        articles
+            .entry(article.clone())
+            .or_default()
+            .extend(works.iter().cloned());
+    }
     tracing::info!(
         works = data.works.len(),
         articles = articles.len(),
         "Reading the Wikipedia dump"
     );
-    let mut found = dump::scan(client, &sources.dump, articles.keys().cloned().collect()).await?;
+    let mut found = dump::scan(
+        client,
+        &sources.dump,
+        articles.keys().cloned().collect(),
+        agencies.keys().cloned().collect(),
+    )
+    .await?;
 
     let titles = Titles::new(&data, &folding);
     // How many listed titles lead to each article, so the last one can take it without a copy.

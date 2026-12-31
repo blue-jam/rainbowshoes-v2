@@ -423,6 +423,23 @@ pub fn article_works(data: &Wikidata, folding: &Folding) -> BTreeMap<String, BTr
     own
 }
 
+/// The Japanese Wikipedia articles of VTuber agencies, keyed by the agency work.
+pub fn agency_articles(data: &Wikidata, folding: &Folding) -> BTreeMap<String, BTreeSet<String>> {
+    let mut found = BTreeMap::<String, BTreeSet<String>>::new();
+    for (id, work) in &data.works {
+        if work.agency
+            && let Some(row) = folding.row_of(id)
+            && let Some(article) = &work.article
+        {
+            found
+                .entry(article.clone())
+                .or_default()
+                .insert(row.clone());
+        }
+    }
+    found
+}
+
 fn gets_a_row(name: &str) -> bool {
     (1..=MAX_NAME_CHARS).contains(&clean_text(name).chars().count())
 }

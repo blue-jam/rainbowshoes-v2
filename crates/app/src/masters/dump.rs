@@ -52,17 +52,23 @@ pub async fn scan(
     client: &PoliteClient,
     url: &str,
     wanted: HashSet<String>,
+    agencies: HashSet<String>,
 ) -> anyhow::Result<Found> {
     let mut download = client.download(url).await?;
     let (sender, receiver) = mpsc::channel(QUEUE);
     let wanted = Arc::new(wanted);
+    let agencies = Arc::new(agencies);
     // Decompressing and parsing keep one core busy for minutes, so they get their own thread.
     let reading = tokio::task::spawn_blocking(move || {
         let chunks = Chunks {
             receiver,
             current: Bytes::new(),
         };
-        read(BufReader::new(MultiBzDecoder::new(chunks)), &wanted)
+        read(
+            BufReader::new(MultiBzDecoder::new(chunks)),
+            &wanted,
+            &agencies,
+        )
     });
     let mut reported = 0;
     let downloaded = loop {
@@ -129,7 +135,11 @@ enum Field {
     Text,
 }
 
-fn read(input: impl BufRead, wanted: &HashSet<String>) -> anyhow::Result<Found> {
+fn read(
+    input: impl BufRead,
+    wanted: &HashSet<String>,
+    agencies: &HashSet<String>,
+) -> anyhow::Result<Found> {
     let mut reader = Reader::from_reader(input);
     let mut buffer = Vec::new();
     let mut found = Found::default();
@@ -146,7 +156,9 @@ fn read(input: impl BufRead, wanted: &HashSet<String>) -> anyhow::Result<Found> 
                 "title" => field = Some(Field::Title),
                 "ns" => field = Some(Field::Namespace),
                 // The title and namespace come first, so other pages' text is never kept.
-                "text" if is_read(&page, wanted, &found.followed) => field = Some(Field::Text),
+                "text" if is_read(&page, wanted, agencies, &found.followed) => {
+                    field = Some(Field::Text)
+                }
                 "redirect" => page.redirect = redirect_target(&tag)?,
                 _ => {}
             },
@@ -165,7 +177,7 @@ fn read(input: impl BufRead, wanted: &HashSet<String>) -> anyhow::Result<Found> 
             }
             Event::End(tag) => match tag.local_name().as_ref() {
                 "title" | "ns" | "text" => field = None,
-                "page" => keep(&mut found, std::mem::take(&mut page), wanted),
+                "page" => keep(&mut found, std::mem::take(&mut page), wanted, agencies),
                 "mediawiki" => return Ok(found),
                 _ => {}
             },
@@ -186,15 +198,21 @@ impl Entry {
 }
 
 /// An article (namespace 0) that is wanted, is where a wanted title leads, or lists characters.
-fn is_read(page: &Entry, wanted: &HashSet<String>, followed: &HashSet<String>) -> bool {
+fn is_read(
+    page: &Entry,
+    wanted: &HashSet<String>,
+    agencies: &HashSet<String>,
+    followed: &HashSet<String>,
+) -> bool {
     page.namespace == "0"
         && (wanted.contains(&page.title)
+            || agencies.contains(&page.title)
             || followed.contains(&page.title)
             || wikitext::is_character_page(&page.title))
 }
 
-fn keep(found: &mut Found, page: Entry, wanted: &HashSet<String>) {
-    if !is_read(&page, wanted, &found.followed) {
+fn keep(found: &mut Found, page: Entry, wanted: &HashSet<String>, agencies: &HashSet<String>) {
+    if !is_read(&page, wanted, agencies, &found.followed) {
         return;
     }
     if let Some(target) = page.redirect {
@@ -212,7 +230,12 @@ fn keep(found: &mut Found, page: Entry, wanted: &HashSet<String>) {
         found.lists.insert(page.title.clone(), list);
     }
     if wanted.contains(&page.title) || found.followed.contains(&page.title) {
-        let article = wikitext::parse(&page.text, Page::Work);
+        let page_kind = if agencies.contains(&page.title) {
+            Page::Agency
+        } else {
+            Page::Work
+        };
+        let article = wikitext::parse(&page.text, page_kind);
         found.works.insert(page.title, article);
     }
 }
@@ -293,7 +316,7 @@ mod tests {
             ]
             .concat(),
         );
-        let found = read(xml.as_bytes(), &wanted(&["星&月"])).unwrap();
+        let found = read(xml.as_bytes(), &wanted(&["星&月"]), &HashSet::new()).unwrap();
         assert_eq!(found.works.len(), 1);
         assert_eq!(found.works["星&月"].characters[0].name, "一番星");
         assert_eq!(found.lists.keys().collect::<Vec<_>>(), ["星の登場人物"]);
@@ -320,7 +343,7 @@ mod tests {
             ]
             .concat(),
         );
-        let found = read(xml.as_bytes(), &wanted(&["旧題", "節へ"])).unwrap();
+        let found = read(xml.as_bytes(), &wanted(&["旧題", "節へ"]), &HashSet::new()).unwrap();
         assert_eq!(
             found.works[found.target("旧題")].characters[0].name,
             "一番星"
@@ -334,6 +357,6 @@ mod tests {
     fn a_dump_cut_short_is_an_error() {
         let xml = dump(&page("星", 0, "本文"));
         let cut = &xml.as_bytes()[..xml.len() - 20];
-        assert!(read(cut, &wanted(&["星"])).is_err());
+        assert!(read(cut, &wanted(&["星"]), &HashSet::new()).is_err());
     }
 }
