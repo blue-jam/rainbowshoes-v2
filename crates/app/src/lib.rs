@@ -1,5 +1,6 @@
 //! Handlers, jobs and adapters to the outside world.
 
+pub mod admin;
 mod candidate_store;
 pub mod candidates;
 pub mod config;

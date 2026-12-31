@@ -1,7 +1,9 @@
 //! Specs of outside types and functions. Only the verifier compiles this file.
 
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::extract::{RawQuery, State};
+use axum::http::{Request as HttpRequest, Response as HttpResponse, StatusCode};
+use axum::middleware::Next;
 use vstd::prelude::*;
 
 verus! {
@@ -15,6 +17,32 @@ pub struct ExStatusCode(StatusCode);
 #[verifier::external_type_specification]
 #[verifier::reject_recursive_types(S)]
 pub struct ExState<S>(State<S>);
+
+// TRUSTED: axum's raw query extractor is a plain tuple struct holding `Option<String>`; this only names it.
+#[verifier::external_type_specification]
+pub struct ExRawQuery(RawQuery);
+
+// TRUSTED: opaque stand-in for axum's Body type; nothing is assumed about its internals.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExBody(Body);
+
+// TRUSTED: opaque stand-in for http::Request<T>; nothing is assumed about its internals.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[verifier::reject_recursive_types(T)]
+pub struct ExHttpRequest<T>(HttpRequest<T>);
+
+// TRUSTED: opaque stand-in for axum's middleware Next handle; nothing is assumed about its internals.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExNext(Next);
+
+// TRUSTED: opaque stand-in for http::Response<T>; nothing is assumed about its internals.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[verifier::reject_recursive_types(T)]
+pub struct ExHttpResponse<T>(HttpResponse<T>);
 
 /// The value of `StatusCode::OK`.
 pub uninterp spec fn status_ok() -> StatusCode;

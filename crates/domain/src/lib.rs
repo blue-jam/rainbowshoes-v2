@@ -13,6 +13,7 @@ pub mod detail;
 pub mod health;
 pub mod master;
 pub mod paging;
+pub mod review;
 pub mod sale_status;
 
 #[cfg(verus_only)]
