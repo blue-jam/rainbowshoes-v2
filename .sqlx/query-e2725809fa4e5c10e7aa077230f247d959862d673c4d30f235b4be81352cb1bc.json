@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\"\n           FROM products p\n           JOIN product_reviews pr ON pr.product_id = p.id\n           WHERE p.work_id IS NULL AND pr.status = 'completed'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e2725809fa4e5c10e7aa077230f247d959862d673c4d30f235b4be81352cb1bc"
+}

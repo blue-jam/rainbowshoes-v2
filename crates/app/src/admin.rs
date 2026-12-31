@@ -2,16 +2,15 @@
 
 // The planned signatures take `&Vec`, as the rest of the verified code does.
 #![allow(clippy::ptr_arg)]
-// Planning stub: unused variables are removed once the implementations are proven.
-#![allow(unused_variables, dead_code)]
 
 use axum::extract::{RawQuery, Request, State};
+use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::Response;
 #[allow(unused_imports)]
 use rainbowshoes_domain::review::{
     EvaluationCandidateProduct, EvaluationRecordsPage, EvaluationRecordsQuerySpec,
-    ManualWorkBucket, WorkProductCount,
+    ManualWorkBucket, WorkProductCount, select_evaluation_records_page,
 };
 #[cfg(verus_only)]
 use rainbowshoes_domain::review::{
@@ -22,6 +21,10 @@ use rainbowshoes_domain::review::{
 };
 use vstd::prelude::*;
 
+#[allow(unused_imports)]
+use crate::admin_api::{
+    self, EvaluationProductMetadata, EvaluationRecordsResponse, ProblemDetails,
+};
 use crate::db::Db;
 
 verus! {
@@ -50,7 +53,7 @@ pub struct AdminAppState {
 // TRUSTED: opaque metadata carried from the REPEATABLE READ READ ONLY snapshot to JSON serialization.
 #[verifier::external_body]
 pub struct EvaluationSnapshotDetails {
-    _private: (),
+    metadata: Vec<EvaluationProductMetadata>,
 }
 
 /// Evaluation snapshot loaded in a single `REPEATABLE READ READ ONLY` transaction.
@@ -154,6 +157,67 @@ pub open spec fn snapshot_is_well_formed(snapshot: EvaluationSnapshot) -> bool {
         && work_counts_are_unique_by_work_id(snapshot.work_counts@)
 }
 
+/// Result of checking Basic credentials equals the abstract predicate `basic_credentials_match`.
+pub open spec fn basic_credentials_match_result(
+    req: Request,
+    auth: AdminBasicAuth,
+    matched: bool,
+) -> bool {
+    matched == basic_credentials_match(req, auth)
+}
+
+/// Response is `401 Unauthorized` with Basic challenge and was never forwarded to any handler.
+pub open spec fn response_is_401_without_forwarding(response: Response) -> bool {
+    response_is_401_unauthorized_with_basic_challenge(response) && !response_was_forwarded(response)
+}
+
+/// Parsed query matches `parsed_evaluation_query` and enforces `1 <= limit <= 500`.
+pub open spec fn parsed_evaluation_query_result(
+    raw: Option<String>,
+    parsed: Option<EvaluationRecordsQuerySpec>,
+) -> bool {
+    parsed == parsed_evaluation_query(raw_query_view(raw))
+        && match parsed {
+            None => true,
+            Some(q) => evaluation_limit_is_in_range(q.limit),
+        }
+}
+
+/// Loaded evaluation snapshot matches `evaluation_snapshot_of(state)` and is well-formed on success.
+pub open spec fn loaded_evaluation_snapshot_matches_state(
+    state: AdminAppState,
+    snapshot: Option<EvaluationSnapshot>,
+) -> bool {
+    snapshot == evaluation_snapshot_of(state)
+        && match snapshot {
+            None => true,
+            Some(snap) => snapshot_is_well_formed(snap),
+        }
+}
+
+/// Checks whether the request's `Authorization` header matches `auth` in constant time.
+// TRUSTED: parses RFC 9110/7617 Basic header (ASCII case-insensitive scheme, split_once(':')) and compares in constant time.
+#[verifier::external_body]
+fn check_basic_credentials(req: &Request, auth: &AdminBasicAuth) -> (matched: bool)
+    ensures
+        // Note: 資格情報照合の結果は spec 述語 basic_credentials_match と一致する。
+        basic_credentials_match_result(*req, *auth, matched),
+{
+    admin_api::verify_basic_auth_header(req, &auth.user, &auth.password)
+}
+
+/// Builds a `401 Unauthorized` response with `WWW-Authenticate: Basic realm="admin"` and RFC 9457 body,
+/// logging the failed attempt without credentials.
+// TRUSTED: returns 401 with WWW-Authenticate and application/problem+json without calling Next or touching DB.
+#[verifier::external_body]
+fn unauthorized_admin_response(req: &Request) -> (response: Response)
+    ensures
+        // Note: 応答は未転送の 401 Basic チャレンジ応答である。
+        response_is_401_without_forwarding(response),
+{
+    admin_api::unauthorized_problem_response(req)
+}
+
 /// Forwards an authenticated admin request to the inner router.
 // TRUSTED: invokes axum::middleware::Next::run(req) once and returns its Response unmodified.
 #[verifier::external_body]
@@ -169,12 +233,11 @@ async fn forward_authenticated_admin_request(
         // Note: 応答は後続ハンドラーへ転送した結果である。
         response_was_forwarded(response),
 {
-    unimplemented!()
+    let _ = auth;
+    next.run(req).await
 }
 
 /// Basic authentication middleware mounted at the outer edge of `/api/v1/admin`.
-// TRUSTED: planning stub. The body is written and proven after pre-verification.
-#[verifier::external_body]
 pub async fn require_admin_basic_auth(
     auth: State<AdminBasicAuth>,
     req: Request,
@@ -186,12 +249,113 @@ pub async fn require_admin_basic_auth(
         // BASIC-1-FWD: 資格情報が一致する要求は確認用ハンドラーへ転送する。
         authorized_request_is_forwarded(req, auth.0, response),
 {
-    unimplemented!()
+    if check_basic_credentials(&req, &auth.0) {
+        forward_authenticated_admin_request(next, req, &auth.0).await
+    } else {
+        unauthorized_admin_response(&req)
+    }
+}
+
+/// Parses and validates query parameters for `GET /api/v1/admin/evaluation/records`.
+// TRUSTED: strictly parses cursor/limit(1..=500)/bucket without allowing unknown, duplicate, or empty params.
+#[verifier::external_body]
+fn parse_evaluation_records_query(
+    raw: &Option<String>,
+) -> (parsed: Option<EvaluationRecordsQuerySpec>)
+    ensures
+        // Note: クエリ解析結果と limit 範囲 1..=500 を保証する。
+        parsed_evaluation_query_result(*raw, parsed),
+{
+    admin_api::parse_evaluation_records_query_runtime(raw.as_deref()).ok()
+}
+
+/// Builds a `400 Bad Request` (`application/problem+json`) response for an invalid evaluation query.
+// TRUSTED: returns RFC 9457 400 response describing the invalid evaluation query parameter.
+#[verifier::external_body]
+fn bad_request_evaluation_response(raw: &Option<String>) -> (response: Response)
+    ensures
+        // Note: 不正クエリに対する 400 Bad Request 応答を返す。
+        response_is_400_bad_request(response),
+{
+    let detail = admin_api::parse_evaluation_records_query_runtime(raw.as_deref())
+        .err()
+        .unwrap_or_else(|| "Invalid query parameter".to_owned());
+    admin_api::problem_response(
+        StatusCode::BAD_REQUEST,
+        detail,
+        "/api/v1/admin/evaluation/records",
+    )
+}
+
+/// Loads the evaluation snapshot in a single `REPEATABLE READ READ ONLY` transaction.
+// TRUSTED: reads products ordered by id ASC (unique), unique manual_buckets, unique work_counts,
+// and judged candidate IDs in one REPEATABLE READ READ ONLY PostgreSQL transaction.
+#[verifier::external_body]
+async fn load_evaluation_snapshot(state: &AdminAppState) -> (snapshot: Option<EvaluationSnapshot>)
+    ensures
+        // Note: DB 読込結果は state のスナップショットと一致し、成功時は整形式である。
+        loaded_evaluation_snapshot_matches_state(*state, snapshot),
+{
+    match admin_api::load_evaluation_snapshot_runtime(state).await {
+        Ok((products, manual_buckets, work_counts, metadata)) => Some(EvaluationSnapshot {
+            products,
+            manual_buckets,
+            work_counts,
+            details: EvaluationSnapshotDetails { metadata },
+        }),
+        Err(error) => {
+            tracing::error!(%error, "Failed to load evaluation records snapshot");
+            None
+        }
+    }
+}
+
+/// Builds a `500 Internal Server Error` (`application/problem+json`) response when DB load fails.
+// TRUSTED: returns RFC 9457 500 response on database snapshot failure.
+#[verifier::external_body]
+fn internal_error_evaluation_response() -> (response: Response)
+    ensures
+        // Note: DB 読込失敗時の 500 Internal Server Error 応答を返す。
+        response_is_500_internal_error(response),
+{
+    admin_api::problem_response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Failed to load evaluation records",
+        "/api/v1/admin/evaluation/records",
+    )
+}
+
+/// Serializes the verified evaluation records page against the loaded snapshot into `200 OK`.
+// TRUSTED: serializes only the verified page items and next_cursor into application/json 200 OK.
+#[verifier::external_body]
+fn build_evaluation_records_200_response(
+    snapshot: &EvaluationSnapshot,
+    page: &EvaluationRecordsPage,
+) -> (response: Response)
+    ensures
+        // Note: 検証済みページを 200 OK JSON 応答へ変換する。
+        response_is_200_evaluation_page(*snapshot, *page, response),
+{
+    admin_api::build_evaluation_records_200_runtime(&snapshot.details.metadata, page)
 }
 
 /// `GET /api/v1/admin/evaluation/records` handler verified against REVIEW-1.
-// TRUSTED: planning stub. The body is written and proven after pre-verification.
-#[verifier::external_body]
+// TRUSTED: utoipa generates an OpenAPI description type next to the handler; verified code never uses it.
+#[utoipa::path(
+    get,
+    path = "/evaluation/records",
+    params(
+        ("cursor" = Option<String>, Query, description = "Last product_id UUID from previous page"),
+        ("limit" = Option<usize>, Query, description = "Page size (1..=500, default 100)"),
+        ("bucket" = Option<String>, Query, description = "popular, few_shot, exclude_from_training, or no_work")
+    ),
+    responses(
+        (status = 200, description = "Evaluation records page", body = EvaluationRecordsResponse),
+        (status = 400, description = "Invalid query parameter", body = ProblemDetails),
+        (status = 401, description = "Basic authentication required", body = ProblemDetails),
+        (status = 500, description = "Internal error", body = ProblemDetails),
+    )
+)]
 pub async fn get_evaluation_records(
     state: State<AdminAppState>,
     query: RawQuery,
@@ -200,10 +364,36 @@ pub async fn get_evaluation_records(
         // Note: REVIEW-1 — クエリ不正は 400、DB 失敗は 500、成功時は state.0 のスナップショットに対する REVIEW-1 適合 200 応答のみ返す。
         evaluation_handler_returns_400_500_or_verified_200_page(state.0, query.0, response),
 {
-    unimplemented!()
+    let parsed = match parse_evaluation_records_query(&query.0) {
+        Some(q) => q,
+        None => return bad_request_evaluation_response(&query.0),
+    };
+    let snapshot = match load_evaluation_snapshot(&state.0).await {
+        Some(snap) => snap,
+        None => return internal_error_evaluation_response(),
+    };
+    let page = select_evaluation_records_page(
+        &snapshot.products,
+        &snapshot.manual_buckets,
+        &snapshot.work_counts,
+        &parsed,
+    );
+    build_evaluation_records_200_response(&snapshot, &page)
 }
 
 } // verus!
+
+impl AdminBasicAuth {
+    /// Creates validated Basic authentication credentials.
+    pub fn new(user: String, password: String) -> Self {
+        Self { user, password }
+    }
+
+    /// Returns the authenticated username (recorded in `completed_by` and `updated_by`).
+    pub fn user(&self) -> &str {
+        &self.user
+    }
+}
 
 #[cfg(test)]
 mod spots {

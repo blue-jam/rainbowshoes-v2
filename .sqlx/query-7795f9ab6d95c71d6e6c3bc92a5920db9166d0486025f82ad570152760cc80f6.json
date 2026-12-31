@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO product_reviews (product_id, status, completed_at, completed_by, updated_at)\n         VALUES ($1::text::uuid, 'completed', now(), $2, now())\n         ON CONFLICT (product_id) DO UPDATE\n         SET status = 'completed',\n             completed_at = now(),\n             completed_by = EXCLUDED.completed_by,\n             updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7795f9ab6d95c71d6e6c3bc92a5920db9166d0486025f82ad570152760cc80f6"
+}

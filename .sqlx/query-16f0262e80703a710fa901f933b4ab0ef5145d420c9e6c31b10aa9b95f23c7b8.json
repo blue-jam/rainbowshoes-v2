@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE product_characters\n                     SET judgement = $3, judged_at = now(), updated_at = now()\n                     WHERE product_id = $1::text::uuid AND character_id = $2::text::uuid",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "16f0262e80703a710fa901f933b4ab0ef5145d420c9e6c31b10aa9b95f23c7b8"
+}

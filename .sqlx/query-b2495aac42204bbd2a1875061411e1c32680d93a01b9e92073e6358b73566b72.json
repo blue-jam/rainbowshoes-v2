@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT w.id::text AS \"work_id!\",\n                  w.name AS \"work_name!\",\n                  COALESCE(p_agg.product_count, 0) AS \"product_count!\",\n                  COALESCE(p_agg.completed_count, 0) AS \"completed_count!\"\n           FROM works w\n           LEFT JOIN (\n               SELECT p.work_id,\n                      count(*) AS product_count,\n                      count(*) FILTER (WHERE pr.status = 'completed') AS completed_count\n               FROM products p\n               LEFT JOIN product_reviews pr ON pr.product_id = p.id\n               WHERE p.work_id IS NOT NULL\n               GROUP BY p.work_id\n           ) p_agg ON p_agg.work_id = w.id\n           WHERE COALESCE(p_agg.product_count, 0) > 0\n              OR EXISTS (SELECT 1 FROM evaluation_buckets eb WHERE eb.work_id = w.id)\n           ORDER BY COALESCE(p_agg.completed_count, 0) DESC,\n                    COALESCE(p_agg.product_count, 0) DESC,\n                    w.id ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "work_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "work_name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "works",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "product_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "completed_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "b2495aac42204bbd2a1875061411e1c32680d93a01b9e92073e6358b73566b72"
+}

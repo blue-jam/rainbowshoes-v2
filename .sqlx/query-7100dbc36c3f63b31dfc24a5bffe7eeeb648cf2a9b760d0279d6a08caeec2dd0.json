@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (\n               (SELECT count(*) FROM product_characters WHERE product_id = $1::text::uuid AND judgement IS NULL)\n               + (SELECT count(*) FROM product_groups WHERE product_id = $1::text::uuid AND judgement IS NULL)\n           ) AS \"unjudged!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "unjudged!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7100dbc36c3f63b31dfc24a5bffe7eeeb648cf2a9b760d0279d6a08caeec2dd0"
+}
