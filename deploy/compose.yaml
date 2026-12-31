@@ -1,8 +1,33 @@
 # Production, run by Coolify. Nothing publishes a port: only Coolify's proxy reaches web and api.
-# Set in Coolify: POSTGRES_PASSWORD (letters and digits only, since it goes into a URL).
+# Set in Coolify: POSTGRES_PASSWORD (letters and digits only, since it goes into a URL),
+# B2_KEY_ID, B2_APPLICATION_KEY and B2_BUCKET.
 x-database-url: &database-url postgres://rainbowshoes:${POSTGRES_PASSWORD:?}@postgres:5432/rainbowshoes
 
 services:
+  backup:
+    image: ghcr.io/blue-jam/rainbowshoes-v2-backup:${IMAGE_TAG:-main}
+    pull_policy: always
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: rainbowshoes
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      PGDATABASE: rainbowshoes
+      B2_KEY_ID: ${B2_KEY_ID:?}
+      B2_APPLICATION_KEY: ${B2_APPLICATION_KEY:?}
+      B2_BUCKET: ${B2_BUCKET:?}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/backup-success -mmin -1560 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
   web:
     image: ghcr.io/blue-jam/rainbowshoes-v2-web:${IMAGE_TAG:-main}
     pull_policy: always

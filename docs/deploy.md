@@ -9,6 +9,7 @@
 - `ghcr.io/blue-jam/rainbowshoes-v2-api`
 - `ghcr.io/blue-jam/rainbowshoes-v2-web`
 - `ghcr.io/blue-jam/rainbowshoes-v2-opensearch`
+- `ghcr.io/blue-jam/rainbowshoes-v2-backup`
 
 ## 1. サーバーの準備(一度だけ)
 
@@ -36,7 +37,8 @@ free -h                   # available が 4GiB 以上あることを確認(ほ�
 3. **Base Directory** は `/`、**Docker Compose Location** は `/deploy/compose.yaml`。
    この指定を忘れると、リポジトリ直下の開発用 `compose.yaml` が読まれ、本番のサービスは起動しません。
 4. 環境変数 `POSTGRES_PASSWORD` を設定する。値は `openssl rand -hex 32` で作る(接続 URL に入るので、英数字だけにする)。
-5. **Domains → Add domain** で次の2つを追加する。
+5. 環境変数 `B2_KEY_ID`、`B2_APPLICATION_KEY`、`B2_BUCKET` を設定する。バックアップはこの3つがないと起動しない。
+6. **Domains → Add domain** で次の2つを追加する。
 
    | Service | 指定する URL |
    | --- | --- |
@@ -44,8 +46,8 @@ free -h                   # available が 4GiB 以上あることを確認(ほ�
    | api | `https://rainbowshoes.moe:8080/api` |
 
    `:3000` と `:8080` はコンテナ側のポートで、利用者は通常の 443 番でアクセスします。`postgres`、`opensearch`、`worker` にはドメインを付けません。
-6. **Advanced → Proxy → Path prefixes** を **Keep paths as-is** にする。API は `/api` を含むパスを受け付けるので、削られると 404 になります。
-7. **Deploy** を押す。
+7. **Advanced → Proxy → Path prefixes** を **Keep paths as-is** にする。API は `/api` を含むパスを受け付けるので、削られると 404 になります。
+8. **Deploy** を押す。
 
 ## 4. 確認
 
@@ -55,7 +57,7 @@ curl -i https://rainbowshoes.moe/api/healthz # 200
 curl -i https://rainbowshoes.moe/api/readyz  # 200(503 ならデータベースに接続できていない)
 ```
 
-Coolify の画面で、5つのサービスがすべて healthy であることも確認します。
+Coolify の画面で、6つのサービスがすべて healthy であることも確認します。
 
 ## クロール
 

@@ -1,6 +1,15 @@
 # Builds the production images locally, to try deploy/compose.yaml before CI publishes them:
 #   POSTGRES_PASSWORD=local docker compose -f deploy/compose.yaml -f deploy/compose.local.yaml up --build --wait
 services:
+  backup:
+    image: rainbowshoes-backup:local
+    pull_policy: build
+    build: { context: .., dockerfile: deploy/backup.Dockerfile }
+    environment:
+      POSTGRES_PASSWORD: local
+      B2_KEY_ID: test
+      B2_APPLICATION_KEY: test
+      B2_BUCKET: test
   web:
     image: rainbowshoes-web:local
     pull_policy: build
