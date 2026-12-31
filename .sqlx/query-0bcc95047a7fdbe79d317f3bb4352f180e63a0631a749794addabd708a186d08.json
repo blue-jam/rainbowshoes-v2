@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE product_groups p\n         SET term = n.term, kind = n.kind, field = n.field, updated_at = now()\n         FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[]) AS n (id, term, kind, field)\n         WHERE p.product_id = $1::text::uuid AND p.group_id = n.id::uuid\n           AND p.judgement IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0bcc95047a7fdbe79d317f3bb4352f180e63a0631a749794addabd708a186d08"
+}

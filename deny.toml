@@ -26,3 +26,5 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# sudachi.rs is not on crates.io (docs/adr/0002-sudachi-versions.md).
+allow-git = ["https://github.com/WorksApplications/sudachi.rs"]

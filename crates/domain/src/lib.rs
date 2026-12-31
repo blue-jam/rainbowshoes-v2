@@ -7,6 +7,7 @@
     clippy::manual_unwrap_or
 )]
 
+pub mod candidate;
 pub mod crawl;
 pub mod detail;
 pub mod health;

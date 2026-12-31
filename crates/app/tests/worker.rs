@@ -31,6 +31,11 @@ fn retry_details_fails_without_a_database() {
     assert!(!worker(&["retry-details"]));
 }
 
+#[test]
+fn generate_candidates_fails_without_a_database() {
+    assert!(!worker(&["generate-candidates"]));
+}
+
 #[sqlx::test(migrations = "../../migrations")]
 async fn retry_details_puts_the_given_up_products_back(pool: sqlx::PgPool) {
     sqlx::raw_sql(

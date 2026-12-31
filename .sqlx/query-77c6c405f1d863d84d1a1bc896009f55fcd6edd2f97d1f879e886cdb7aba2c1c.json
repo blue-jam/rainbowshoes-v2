@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM product_groups\n         WHERE product_id = $1::text::uuid AND group_id = ANY($2::text[]::uuid[])\n           AND judgement IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "77c6c405f1d863d84d1a1bc896009f55fcd6edd2f97d1f879e886cdb7aba2c1c"
+}

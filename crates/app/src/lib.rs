@@ -1,5 +1,7 @@
 //! Handlers, jobs and adapters to the outside world.
 
+mod candidate_store;
+pub mod candidates;
 pub mod config;
 pub mod crawl;
 pub mod db;
@@ -8,6 +10,7 @@ pub mod health;
 pub mod http;
 pub mod import;
 pub mod masters;
+pub mod matching;
 pub mod runtime;
 pub mod schedule;
 pub mod shops;

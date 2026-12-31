@@ -372,7 +372,7 @@ async fn a_failed_write_rolls_everything_back(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_missing_table_fails_the_load(pool: PgPool) {
     let (_, sources) = serve().await;
-    sqlx::raw_sql("DROP TABLE group_members, character_groups")
+    sqlx::raw_sql("DROP TABLE group_members, product_groups, character_groups")
         .execute(&pool)
         .await
         .unwrap();

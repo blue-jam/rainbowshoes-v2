@@ -63,6 +63,16 @@ impl Db {
         Ok(crate::shops::store::retry_details(&self.pool, site).await?)
     }
 
+    /// How many products' candidates are out of date.
+    pub async fn outdated_candidates(&self) -> anyhow::Result<usize> {
+        let products = crate::candidates::outdated_products(self).await?.len();
+        tracing::info!(
+            products,
+            "Looked for products whose candidates are out of date"
+        );
+        Ok(products)
+    }
+
     pub async fn migrate(&self) -> anyhow::Result<()> {
         tracing::info!(
             migrations = MIGRATOR.iter().count(),
