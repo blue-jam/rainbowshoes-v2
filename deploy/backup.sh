@@ -4,6 +4,8 @@ set -eu
 : "${B2_KEY_ID:?B2_KEY_ID is required}"
 : "${B2_APPLICATION_KEY:?B2_APPLICATION_KEY is required}"
 : "${B2_BUCKET:?B2_BUCKET is required}"
+: "${BACKUP_STATE_DIR:=/tmp}"
+mkdir -p "${BACKUP_STATE_DIR}"
 
 cat > /tmp/rclone.conf <<EOF
 [b2]
@@ -32,7 +34,8 @@ dump_database() {
     if rclone --config /tmp/rclone.conf copyto "${dump}" "b2:${B2_BUCKET}/${target}" \
         --stats 0 --stats-one-line; then
         echo "Database dump uploaded to b2:${B2_BUCKET}/${target}"
-        touch /tmp/backup-success
+        touch "${BACKUP_STATE_DIR}/backup-success"
+        date +%Y-%m-%d > "${BACKUP_STATE_DIR}/last-backup-date"
         rm -f "${dump}"
         return 0
     fi
@@ -42,14 +45,17 @@ dump_database() {
     return 1
 }
 
+if [[ ! -e "${BACKUP_STATE_DIR}/backup-success" ]] ||
+    find "${BACKUP_STATE_DIR}/backup-success" -mmin +1560 | grep -q .; then
+    dump_database || true
+fi
+
 while true; do
     if [[ "$(date +%H:%M)" == "04:00" ]]; then
         today="$(date +%Y-%m-%d)"
-        if [[ ! -e "/tmp/last-backup-date" ]] ||
-            [[ "$(cat /tmp/last-backup-date)" != "${today}" ]]; then
-            if dump_database; then
-                printf '%s\n' "${today}" > /tmp/last-backup-date
-            fi
+        if [[ ! -e "${BACKUP_STATE_DIR}/last-backup-date" ]] ||
+            [[ "$(cat "${BACKUP_STATE_DIR}/last-backup-date")" != "${today}" ]]; then
+            dump_database || true
         fi
     fi
     sleep 60
