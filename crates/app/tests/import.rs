@@ -30,6 +30,8 @@ struct World {
     work_name: String,
     /// The wikitext of the manga's article.
     article: String,
+    /// Adds one VTuber agency and its talents.
+    agency: bool,
     /// The Wikidata reading of the second character.
     reading: Option<String>,
     dump_missing: bool,
@@ -99,6 +101,20 @@ async fn sparql(State(world): State<Shared>, Form(form): Form<Vec<(String, Strin
             .iter()
             .map(|reading| json!({ "c": item("Q51"), "r": text(reading) }))
             .collect()
+    } else if query.starts_with("SELECT ?w ?l ?article")
+        && world.agency
+        && query.contains("Q126480223")
+    {
+        vec![json!({
+            "w": item("Q124305603"),
+            "l": text("Varium -ぶいありうむっ！-"),
+            "article": text("Varium")
+        })]
+    } else if query.starts_with("SELECT ?w ?a ") && world.agency && query.contains("Q126480223") {
+        vec![json!({
+            "w": item("Q124305603"),
+            "a": text("ぶいありうむ")
+        })]
     } else {
         Vec::new()
     };
@@ -124,6 +140,15 @@ async fn dump(State(world): State<Shared>, headers: HeaderMap) -> Response {
         )
     };
     let mut pages = page("星の漫画", &world.article);
+    if world.agency {
+        pages += &page(
+            "Varium",
+            "== 所属タレント ==\n=== 一期生 ===\n\
+             ; {{読み仮名|涼月すい|すずつきすい}}\n; 綿宮あひる\n\
+             == 過去の所属タレント ==\n; 飴望にぃな\n\
+             == 運営スタッフ ==\n; 運営の人",
+        );
+    }
     if world.lists {
         pages += &[
             redirect("星の海 (漫画)", "星の海 完全版"),
@@ -260,6 +285,46 @@ async fn a_first_import_writes_every_table(pool: PgPool) {
         ["こもれび団"]
     );
     assert_eq!(row_counts(&pool).await, ["1", "2", "3", "1", "3", "1", "2"]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_vtuber_agency_writes_its_talents_and_past_talents(pool: PgPool) {
+    let (world, sources) = serve().await;
+    world.lock().unwrap().agency = true;
+
+    assert!(matches!(
+        run(&pool, &sources).await,
+        ImportOutcome::Committed
+    ));
+
+    assert_eq!(
+        strings(&pool, "SELECT name FROM works ORDER BY name COLLATE \"C\"").await,
+        ["Varium -ぶいありうむっ!-", "星の漫画"]
+    );
+    assert_eq!(
+        strings(
+            &pool,
+            "SELECT c.name FROM characters c JOIN works w ON w.id = c.work_id \
+             WHERE w.wikidata_id = 'Q124305603' ORDER BY c.name COLLATE \"C\""
+        )
+        .await,
+        ["涼月すい", "綿宮あひる", "飴望にぃな"]
+    );
+    assert_eq!(
+        strings(
+            &pool,
+            "SELECT n.name FROM work_nicknames n JOIN works w ON w.id = n.work_id \
+             WHERE w.wikidata_id = 'Q124305603'"
+        )
+        .await,
+        ["ぶいありうむ"]
+    );
+    assert!(
+        strings(&pool, "SELECT name FROM characters")
+            .await
+            .iter()
+            .all(|name| name != "運営の人")
+    );
 }
 
 #[sqlx::test(migrations = "../../migrations")]

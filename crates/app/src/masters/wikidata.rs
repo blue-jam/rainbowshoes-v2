@@ -42,6 +42,8 @@ const JA_WIKIPEDIA: &str = "schema:isPartOf <https://ja.wikipedia.org/>";
 pub struct Work {
     pub name: String,
     pub aliases: BTreeSet<String>,
+    /// This work is a VTuber agency whose cast comes from its Japanese Wikipedia article.
+    pub agency: bool,
     /// The work's own article on Japanese Wikipedia.
     pub article: Option<String>,
     /// Articles of the franchise or novel series the work belongs to.
@@ -193,6 +195,36 @@ pub async fn fetch(client: &PoliteClient, endpoint: &str) -> anyhow::Result<Wiki
                     character.reading = Some(reading);
                 }
             }
+        }
+    }
+    for row in select(
+        client,
+        endpoint,
+        "SELECT ?w ?l ?article WHERE { ?w wdt:P31/wdt:P279* wd:Q126480223; \
+         rdfs:label ?l FILTER(lang(?l) = \"ja\") \
+         OPTIONAL { ?p schema:about ?w; schema:isPartOf <https://ja.wikipedia.org/>; schema:name ?article } }",
+    )
+    .await?
+    {
+        if let (Some(id), Some(name)) = (row.item("w"), row.text("l")) {
+            let work = found.works.entry(id).or_default();
+            work.name = name;
+            work.agency = true;
+            work.article = row.text("article").or(work.article.take());
+        }
+    }
+    for row in select(
+        client,
+        endpoint,
+        "SELECT ?w ?a WHERE { ?w wdt:P31/wdt:P279* wd:Q126480223; \
+         skos:altLabel ?a FILTER(lang(?a) = \"ja\") }",
+    )
+    .await?
+    {
+        if let (Some(id), Some(alias)) = (row.item("w"), row.text("a"))
+            && let Some(work) = found.works.get_mut(&id)
+        {
+            work.aliases.insert(alias);
         }
     }
     Ok(found)

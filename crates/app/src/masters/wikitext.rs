@@ -44,6 +44,8 @@ pub struct Article {
 pub enum Page {
     /// A work's own article: only its character sections.
     Work,
+    /// A VTuber agency article: current and former talent sections.
+    Agency,
     /// A character-list article: everything but the back matter.
     CharacterList,
 }
@@ -89,6 +91,7 @@ pub fn parse(wikitext: &str, page: Page) -> Article {
                 let member = name_key(&character.name);
                 let first_group_level = match page {
                     Page::Work => 3,
+                    Page::Agency => 3,
                     Page::CharacterList => 2,
                 };
                 for heading in open.iter().filter(|h| h.level >= first_group_level) {
@@ -199,6 +202,10 @@ fn is_read(open: &[Heading], page: Page) -> bool {
                 && (contains_any(&heading.name, &["登場人物", "登場キャラ", "主な人物"])
                     || heading.name == "キャラクター"
                     || heading.name == "人物")
+        }),
+        Page::Agency => open.iter().any(|heading| {
+            heading.level == 2
+                && contains_any(&heading.name, &["所属タレント", "所属メンバー", "メンバー"])
         }),
         Page::CharacterList => !open.iter().any(|heading| {
             contains_any(
@@ -1135,5 +1142,22 @@ mod tests {
     fn unbalanced_markup_does_not_swallow_the_article() {
         let text = "== 登場人物 ==\n; {{閉じない\n; 次の人\n";
         assert!(names(&parse(text, Page::Work)).contains(&"次の人"));
+    }
+
+    #[test]
+    fn agency_reads_current_and_former_talents_but_not_staff() {
+        let text = "\
+== 所属タレント ==
+=== 一期生 ===
+; {{読み仮名|涼月すい|すずつきすい}}
+== 過去の所属タレント ==
+; 旧所属の人
+== 運営スタッフ ==
+; 運営の人
+";
+        assert_eq!(
+            names(&parse(text, Page::Agency)),
+            ["涼月すい", "旧所属の人"]
+        );
     }
 }
