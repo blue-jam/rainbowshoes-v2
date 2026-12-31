@@ -2,8 +2,6 @@
 
 // The planned signatures take `&Vec`, as the rest of the verified code does.
 #![allow(clippy::ptr_arg)]
-// Planning stub: unused variables are removed once the implementations are proven.
-#![allow(unused_variables, dead_code)]
 
 use vstd::prelude::*;
 
@@ -360,9 +358,171 @@ pub open spec fn evaluation_page_contains_only_completed_matching_products_in_or
     }
 }
 
+/// Compares two `WorkIdBytes` values byte-for-byte.
+fn work_id_eq(a: &WorkIdBytes, b: &WorkIdBytes) -> (same: bool)
+    ensures
+        same == (*a == *b),
+{
+    let mut i: usize = 0;
+    while i < 16
+        invariant
+            0 <= i <= 16,
+            forall|k: int| 0 <= k < i ==> a.bytes[k] == b.bytes[k],
+        decreases 16 - i,
+    {
+        if a.bytes[i] != b.bytes[i] {
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert(a.bytes == b.bytes) by {
+            assert(a.bytes@ =~= b.bytes@);
+        };
+    }
+    true
+}
+
+/// Computes one FNV-1a 64-bit step in executable code.
+fn fnv1a_64_step_exec(hash: u64, byte: u8) -> (next: u64)
+    ensures
+        next == fnv1a_64_step(hash, byte),
+{
+    let xored: u64 = hash ^ (byte as u64);
+    let product: u128 = (xored as u128) * (FNV1A_64_PRIME as u128);
+    let reduced: u128 = product % 0x1_0000_0000_0000_0000u128;
+    reduced as u64
+}
+
+/// Computes the FNV-1a 64-bit hash of the 16 big-endian bytes of `work_id`.
+fn fnv1a_64_work_id_exec(work_id: &WorkIdBytes) -> (hash: u64)
+    ensures
+        hash == fnv1a_64_work_id(*work_id),
+{
+    proof {
+        reveal(fnv1a_64_work_id);
+    }
+    let h0 = fnv1a_64_step_exec(FNV1A_64_OFFSET_BASIS, work_id.bytes[0]);
+    let h1 = fnv1a_64_step_exec(h0, work_id.bytes[1]);
+    let h2 = fnv1a_64_step_exec(h1, work_id.bytes[2]);
+    let h3 = fnv1a_64_step_exec(h2, work_id.bytes[3]);
+    let h4 = fnv1a_64_step_exec(h3, work_id.bytes[4]);
+    let h5 = fnv1a_64_step_exec(h4, work_id.bytes[5]);
+    let h6 = fnv1a_64_step_exec(h5, work_id.bytes[6]);
+    let h7 = fnv1a_64_step_exec(h6, work_id.bytes[7]);
+    let h8 = fnv1a_64_step_exec(h7, work_id.bytes[8]);
+    let h9 = fnv1a_64_step_exec(h8, work_id.bytes[9]);
+    let h10 = fnv1a_64_step_exec(h9, work_id.bytes[10]);
+    let h11 = fnv1a_64_step_exec(h10, work_id.bytes[11]);
+    let h12 = fnv1a_64_step_exec(h11, work_id.bytes[12]);
+    let h13 = fnv1a_64_step_exec(h12, work_id.bytes[13]);
+    let h14 = fnv1a_64_step_exec(h13, work_id.bytes[14]);
+    fnv1a_64_step_exec(h14, work_id.bytes[15])
+}
+
+/// Looks up the manual bucket override for `work_id`.
+fn lookup_manual_bucket(
+    work_id: &WorkIdBytes,
+    manual_buckets: &Vec<ManualWorkBucket>,
+) -> (found: Option<EvaluationBucket>)
+    ensures
+        found == find_manual_bucket(*work_id, manual_buckets@),
+{
+    let mut i: usize = 0;
+    proof {
+        assert(manual_buckets@.skip(0) =~= manual_buckets@);
+    }
+    while i < manual_buckets.len()
+        invariant
+            0 <= i <= manual_buckets.len(),
+            find_manual_bucket(*work_id, manual_buckets@) == find_manual_bucket(
+                *work_id,
+                manual_buckets@.skip(i as int),
+            ),
+        decreases manual_buckets.len() - i,
+    {
+        proof {
+            let tail = manual_buckets@.skip(i as int);
+            assert(tail.len() > 0);
+            assert(tail[0] == manual_buckets@[i as int]);
+            assert(tail.skip(1) =~= manual_buckets@.skip((i + 1) as int));
+        }
+        if work_id_eq(&manual_buckets[i].work_id, work_id) {
+            return Some(manual_buckets[i].bucket);
+        }
+        i += 1;
+    }
+    proof {
+        assert(manual_buckets@.skip(manual_buckets.len() as int).len() == 0);
+    }
+    None
+}
+
+/// Looks up the total product count for `work_id` (0 if absent).
+fn lookup_work_product_count(
+    work_id: &WorkIdBytes,
+    work_counts: &Vec<WorkProductCount>,
+) -> (count: u64)
+    ensures
+        count == find_work_product_count(*work_id, work_counts@),
+{
+    let mut i: usize = 0;
+    proof {
+        assert(work_counts@.skip(0) =~= work_counts@);
+    }
+    while i < work_counts.len()
+        invariant
+            0 <= i <= work_counts.len(),
+            find_work_product_count(*work_id, work_counts@) == find_work_product_count(
+                *work_id,
+                work_counts@.skip(i as int),
+            ),
+        decreases work_counts.len() - i,
+    {
+        proof {
+            let tail = work_counts@.skip(i as int);
+            assert(tail.len() > 0);
+            assert(tail[0] == work_counts@[i as int]);
+            assert(tail.skip(1) =~= work_counts@.skip((i + 1) as int));
+        }
+        if work_id_eq(&work_counts[i].work_id, work_id) {
+            return work_counts[i].product_count;
+        }
+        i += 1;
+    }
+    proof {
+        assert(work_counts@.skip(work_counts.len() as int).len() == 0);
+    }
+    0
+}
+
+/// Checks whether a resolved bucket matches the query filter.
+fn check_bucket_matches_filter(
+    resolved: ResolvedWorkBucket,
+    filter: EvaluationBucketFilter,
+) -> (matches: bool)
+    ensures
+        matches == bucket_matches_filter(resolved, filter),
+{
+    match filter {
+        EvaluationBucketFilter::Any => true,
+        EvaluationBucketFilter::NoWork => resolved.bucket.is_none(),
+        EvaluationBucketFilter::Bucket(target) => match resolved.bucket {
+            Some(actual) => matches!(
+                (actual, target),
+                (EvaluationBucket::Popular, EvaluationBucket::Popular)
+                    | (EvaluationBucket::FewShot, EvaluationBucket::FewShot)
+                    | (
+                        EvaluationBucket::ExcludeFromTraining,
+                        EvaluationBucket::ExcludeFromTraining,
+                    )
+            ),
+            None => false,
+        },
+    }
+}
+
 /// Resolves the evaluation bucket for a work (manual override takes precedence over auto rule).
-// TRUSTED: planning stub. The body is written and proven after pre-verification.
-#[verifier::external_body]
 pub fn resolve_work_bucket(
     work_id: Option<&WorkIdBytes>,
     manual_buckets: &Vec<ManualWorkBucket>,
@@ -381,12 +541,38 @@ pub fn resolve_work_bucket(
             resolved,
         ),
 {
-    unimplemented!()
+    match work_id {
+        None => ResolvedWorkBucket {
+            bucket: None,
+            source: None,
+        },
+        Some(wid) => match lookup_manual_bucket(wid, manual_buckets) {
+            Some(bucket) => ResolvedWorkBucket {
+                bucket: Some(bucket),
+                source: Some(BucketSource::Manual),
+            },
+            None => {
+                let hash = fnv1a_64_work_id_exec(wid);
+                let bucket = if hash % 100 < EXCLUDE_FROM_TRAINING_HASH_PERCENT {
+                    EvaluationBucket::ExcludeFromTraining
+                } else {
+                    let count = lookup_work_product_count(wid, work_counts);
+                    if count >= POPULAR_WORK_PRODUCT_THRESHOLD {
+                        EvaluationBucket::Popular
+                    } else {
+                        EvaluationBucket::FewShot
+                    }
+                };
+                ResolvedWorkBucket {
+                    bucket: Some(bucket),
+                    source: Some(BucketSource::Auto),
+                }
+            }
+        },
+    }
 }
 
 /// Selects one cursor-paginated page of completed evaluation records with resolved buckets.
-// TRUSTED: planning stub. The body is written and proven after pre-verification.
-#[verifier::external_body]
 pub fn select_evaluation_records_page(
     products: &Vec<EvaluationCandidateProduct>,
     manual_buckets: &Vec<ManualWorkBucket>,
@@ -412,7 +598,129 @@ pub fn select_evaluation_records_page(
             page,
         ),
 {
-    unimplemented!()
+    let mut items: Vec<EvaluationSelectedProduct> = Vec::new();
+    let mut i: usize = 0;
+    let ghost all_eligible = eligible_evaluation_products_from(
+        products@,
+        manual_buckets@,
+        work_counts@,
+        *query,
+        0,
+    );
+    while i < products.len()
+        invariant
+            0 <= i <= products.len(),
+            manual_buckets_are_unique_by_work_id(manual_buckets@),
+            work_counts_are_unique_by_work_id(work_counts@),
+            evaluation_limit_is_in_range(query.limit),
+            items.len() <= query.limit,
+            all_eligible == eligible_evaluation_products_from(
+                products@,
+                manual_buckets@,
+                work_counts@,
+                *query,
+                0,
+            ),
+            all_eligible == items@ + eligible_evaluation_products_from(
+                products@,
+                manual_buckets@,
+                work_counts@,
+                *query,
+                i as nat,
+            ),
+        decreases products.len() - i,
+    {
+        let product = products[i];
+        let is_completed = match product.status {
+            ReviewStatus::Completed => true,
+            ReviewStatus::Pending => false,
+        };
+        let after_cursor = match query.cursor {
+            None => true,
+            Some(c) => product.product_id > c,
+        };
+        let work_ref = match &product.work_id {
+            Some(w) => Some(w),
+            None => None,
+        };
+        let resolved = resolve_work_bucket(work_ref, manual_buckets, work_counts);
+        let matches_bucket = check_bucket_matches_filter(resolved, query.bucket);
+        if is_completed && after_cursor && matches_bucket {
+            let entry = EvaluationSelectedProduct {
+                product_id: product.product_id,
+                work_id: product.work_id,
+                resolved,
+                source_index: i,
+            };
+            if items.len() == query.limit {
+                let last_id = items[items.len() - 1].product_id;
+                proof {
+                    let rest = eligible_evaluation_products_from(
+                        products@,
+                        manual_buckets@,
+                        work_counts@,
+                        *query,
+                        (i + 1) as nat,
+                    );
+                    assert(all_eligible =~= items@ + (seq![entry] + rest));
+                    assert(all_eligible.len() > query.limit);
+                    assert(all_eligible.subrange(0, query.limit as int) =~= items@);
+                    assert(all_eligible[query.limit as int - 1].product_id == last_id);
+                }
+                let page = EvaluationRecordsPage {
+                    items,
+                    next_cursor: Some(last_id),
+                };
+                proof {
+                    assert(evaluation_page_contains_only_completed_matching_products_in_order(
+                        products@,
+                        manual_buckets@,
+                        work_counts@,
+                        *query,
+                        page,
+                    ));
+                }
+                return page;
+            }
+            proof {
+                let rest = eligible_evaluation_products_from(
+                    products@,
+                    manual_buckets@,
+                    work_counts@,
+                    *query,
+                    (i + 1) as nat,
+                );
+                assert(all_eligible =~= items@.push(entry) + rest);
+            }
+            items.push(entry);
+        } else {
+            proof {
+                let rest = eligible_evaluation_products_from(
+                    products@,
+                    manual_buckets@,
+                    work_counts@,
+                    *query,
+                    (i + 1) as nat,
+                );
+                assert(all_eligible =~= items@ + rest);
+            }
+        }
+        i += 1;
+    }
+    proof {
+        assert(eligible_evaluation_products_from(
+            products@,
+            manual_buckets@,
+            work_counts@,
+            *query,
+            products.len() as nat,
+        ) == Seq::<EvaluationSelectedProduct>::empty());
+        assert(all_eligible =~= items@);
+    }
+    EvaluationRecordsPage {
+        items,
+        next_cursor: None,
+    }
 }
 
 } // verus!
