@@ -242,6 +242,7 @@ jobs:
           - { name: api, context: ., file: deploy/api.Dockerfile }
           - { name: web, context: ., file: deploy/web.Dockerfile }
           - { name: opensearch, context: deploy/opensearch, file: deploy/opensearch/Dockerfile }
+          - { name: backup, context: ., file: deploy/backup.Dockerfile }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

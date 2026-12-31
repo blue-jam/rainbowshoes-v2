@@ -6,6 +6,8 @@
 !.sqlx
 !crates
 !migrations
+!deploy/backup.Dockerfile
+!deploy/backup.sh
 !apps/web
 apps/web/node_modules
 apps/web/**/node_modules
