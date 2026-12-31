@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id::text AS \"product_id!\",\n                  p.name AS \"name!\",\n                  (SELECT o.detail_text FROM offers o\n                   WHERE o.product_id = p.id AND o.detail_text IS NOT NULL\n                   ORDER BY o.created_at, o.id LIMIT 1) AS detail_text,\n                  p.work_id::text AS work_id,\n                  w.name AS work_name,\n                  COALESCE(pr.status, 'pending') AS \"review_status!\",\n                  to_char(pr.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS completed_at,\n                  pr.completed_by\n           FROM products p\n           LEFT JOIN works w ON w.id = p.work_id\n           LEFT JOIN product_reviews pr ON pr.product_id = p.id\n           WHERE p.id = $1::text::uuid",
+  "query": "SELECT p.id::text AS \"product_id!\",\n                  p.name AS \"name!\",\n                  (SELECT o.detail_text FROM offers o\n                   WHERE o.product_id = p.id AND o.detail_text IS NOT NULL\n                   ORDER BY o.created_at, o.id LIMIT 1) AS detail_text,\n                  p.work_id::text AS work_id,\n                  w.name AS \"work_name?\",\n                  COALESCE(pr.status, 'pending') AS \"review_status!\",\n                  to_char(pr.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS completed_at,\n                  pr.completed_by AS \"completed_by?\"\n           FROM products p\n           LEFT JOIN works w ON w.id = p.work_id\n           LEFT JOIN product_reviews pr ON pr.product_id = p.id\n           ORDER BY p.id ASC",
   "describe": {
     "columns": [
       {
@@ -34,7 +34,7 @@
       },
       {
         "ordinal": 4,
-        "name": "work_name",
+        "name": "work_name?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -57,7 +57,7 @@
       },
       {
         "ordinal": 7,
-        "name": "completed_by",
+        "name": "completed_by?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -68,20 +68,18 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Text"
-      ]
+      "Left": []
     },
     "nullable": [
       null,
       false,
       null,
       null,
-      true,
+      false,
       null,
       null,
       true
     ]
   },
-  "hash": "55ba411c3d760a13c531a64d13c1e5e20beb0f399f4c5d33a47b815ad89f84aa"
+  "hash": "5cef4a9fa126b34a547e6740dd791d12cc422e18a4dc62ae840b37cb980f633d"
 }

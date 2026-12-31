@@ -201,6 +201,21 @@ export function checkAdminOrigin(
 }
 
 /**
+ * Extracts the raw request pathname from a URL string without running WHATWG `new URL()` dot-segment
+ * normalization (which collapses `%2e%2e` / `..` segments before inspection).
+ */
+export function extractRawPathname(rawUrl: string): string {
+  const withoutFragment = rawUrl.split("#", 1)[0] ?? rawUrl;
+  const withoutQuery = withoutFragment.split("?", 1)[0] ?? withoutFragment;
+  const schemeIdx = withoutQuery.indexOf("://");
+  if (schemeIdx !== -1) {
+    const slashIdx = withoutQuery.indexOf("/", schemeIdx + 3);
+    return slashIdx === -1 ? "/" : withoutQuery.slice(slashIdx);
+  }
+  return withoutQuery;
+}
+
+/**
  * Validates and builds the upstream `/api/v1/admin/...` path from `/admin/api/[...path]` segments,
  * rejecting dot segments and path traversal encodings with 400.
  */

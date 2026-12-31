@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 
 import {
   checkAdminOrigin,
+  extractRawPathname,
   misconfiguredServiceUnavailableResponse,
   problemJsonResponse,
   sanitizeAdminProxyPath,
@@ -60,7 +61,7 @@ async function handleProxy(request: NextRequest, context: RouteContext): Promise
 
   // 4. 400 path traversal rejection
   const { path } = await context.params;
-  const sanitized = sanitizeAdminProxyPath(path, pathname);
+  const sanitized = sanitizeAdminProxyPath(path, extractRawPathname(request.url));
   if (!sanitized.ok) {
     return problemJsonResponse(400, sanitized.detail, pathname);
   }

@@ -187,7 +187,7 @@ pub async fn list_products(
         r#"SELECT p.id::text AS "product_id!",
                   p.name AS "name!",
                   p.work_id::text AS work_id,
-                  w.name AS work_name,
+                  w.name AS "work_name?",
                   COALESCE(pr.status, 'pending') AS "review_status!",
                   (
                       (SELECT count(*) FROM product_characters pc WHERE pc.product_id = p.id)
@@ -198,7 +198,7 @@ pub async fn list_products(
                       + (SELECT count(*) FROM product_groups pg WHERE pg.product_id = p.id AND pg.judgement IS NULL)
                   ) AS "unjudged_count!",
                   to_char(pr.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS completed_at,
-                  pr.completed_by
+                  pr.completed_by AS "completed_by?"
            FROM products p
            LEFT JOIN works w ON w.id = p.work_id
            LEFT JOIN product_reviews pr ON pr.product_id = p.id
@@ -229,10 +229,10 @@ pub async fn get_product_detail(
                    WHERE o.product_id = p.id AND o.detail_text IS NOT NULL
                    ORDER BY o.created_at, o.id LIMIT 1) AS detail_text,
                   p.work_id::text AS work_id,
-                  w.name AS work_name,
+                  w.name AS "work_name?",
                   COALESCE(pr.status, 'pending') AS "review_status!",
                   to_char(pr.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS completed_at,
-                  pr.completed_by
+                  pr.completed_by AS "completed_by?"
            FROM products p
            LEFT JOIN works w ON w.id = p.work_id
            LEFT JOIN product_reviews pr ON pr.product_id = p.id
@@ -780,10 +780,10 @@ pub async fn load_raw_evaluation_snapshot(pool: &PgPool) -> sqlx::Result<RawEval
                    WHERE o.product_id = p.id AND o.detail_text IS NOT NULL
                    ORDER BY o.created_at, o.id LIMIT 1) AS detail_text,
                   p.work_id::text AS work_id,
-                  w.name AS work_name,
+                  w.name AS "work_name?",
                   COALESCE(pr.status, 'pending') AS "review_status!",
                   to_char(pr.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS completed_at,
-                  pr.completed_by
+                  pr.completed_by AS "completed_by?"
            FROM products p
            LEFT JOIN works w ON w.id = p.work_id
            LEFT JOIN product_reviews pr ON pr.product_id = p.id

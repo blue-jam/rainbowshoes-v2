@@ -2,7 +2,11 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
 import {
+  checkAdminOrigin,
+  extractRawPathname,
   misconfiguredServiceUnavailableResponse,
+  problemJsonResponse,
+  sanitizeAdminProxyPath,
   unauthorizedBasicResponse,
   validateAdminBasicEnv,
   verifyBasicAuthHeader,
@@ -35,6 +39,27 @@ export async function proxy(request: NextRequest) {
       }),
     );
     return unauthorizedBasicResponse(pathname);
+  }
+
+  if (pathname === "/admin/api" || pathname.startsWith("/admin/api/")) {
+    const originCheck = checkAdminOrigin(
+      request.method,
+      request.headers.get("origin"),
+      request.nextUrl.origin,
+      process.env.ADMIN_ALLOWED_ORIGIN,
+    );
+    if (!originCheck.ok) {
+      return problemJsonResponse(403, originCheck.detail, pathname);
+    }
+
+    const rawPath = extractRawPathname(request.url);
+    const rawSegments = rawPath.startsWith("/admin/api/")
+      ? rawPath.slice("/admin/api/".length).split("/")
+      : [];
+    const sanitized = sanitizeAdminProxyPath(rawSegments, rawPath);
+    if (!sanitized.ok) {
+      return problemJsonResponse(400, sanitized.detail, pathname);
+    }
   }
 
   return NextResponse.next();
