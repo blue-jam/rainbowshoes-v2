@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT judgement, added_manually AS \"added_manually!\"\n           FROM product_characters\n           WHERE product_id = $1::text::uuid AND character_id = $2::text::uuid",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "judgement",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product_characters",
+            "name": "judgement"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "added_manually!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "product_characters",
+            "name": "added_manually"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "d4db550171191ea5f114975bc51ebdba3bc22c843da296b22607c7fbd12c00ce"
+}

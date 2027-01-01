@@ -6,13 +6,19 @@ use vstd::prelude::*;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use rainbowshoes_app::admin::AdminBasicAuth;
 use rainbowshoes_app::db::Db;
 use rainbowshoes_app::http;
 use tower::ServiceExt;
 
 async fn status(db: Db, path: &str) -> StatusCode {
     let request = Request::get(path).body(Body::empty()).unwrap();
-    http::router(db).oneshot(request).await.unwrap().status()
+    let auth = AdminBasicAuth::new("reviewer".to_owned(), "0123456789abcdefghij".to_owned());
+    http::router(db, auth)
+        .oneshot(request)
+        .await
+        .unwrap()
+        .status()
 }
 
 fn unreachable_db() -> Db {

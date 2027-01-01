@@ -187,7 +187,9 @@ async fn white_space_and_width_make_no_difference(pool: PgPool) {
     character(&pool, &work, "ＡＢＣ太郎").await;
     let product = product(&pool, &work, "缶バッジ", "後藤　ひとり、abc 太郎").await;
     make(&pool, &product).await;
-    assert_eq!(names(&pool, &product).await, ["ＡＢＣ太郎", "後藤ひとり"]);
+    let mut found = names(&pool, &product).await;
+    found.sort_unstable();
+    assert_eq!(found, ["後藤ひとり", "ＡＢＣ太郎"]);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -603,4 +605,55 @@ async fn numbered_names_are_all_found(pool: PgPool) {
     let product = product(&pool, &work, "缶バッジ", text).await;
     make(&pool, &product).await;
     assert_eq!(names(&pool, &product).await.len(), names_of.len());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn manually_added_character_stays_unchanged_after_candidate_regeneration(pool: PgPool) {
+    let w = work(&pool, "作品甲").await;
+    let auto_char = character(&pool, &w, "星野灯子").await;
+    let manual_char = character(&pool, &w, "天宮ひかり").await;
+    let p = product(&pool, &w, "星野灯子 アクリルスタンド", "").await;
+    make(&pool, &p).await;
+
+    // Approve the auto candidate and insert a manually added character that never appears in text.
+    sqlx::query(
+        "UPDATE product_characters SET judgement = 'approved', judged_at = now()
+         WHERE product_id = $1::text::uuid AND character_id = $2::text::uuid",
+    )
+    .bind(&p)
+    .bind(&auto_char)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO product_characters (product_id, character_id, term, kind, field, judgement, judged_at, added_manually)
+         VALUES ($1::text::uuid, $2::text::uuid, '天宮ひかり', 'full_name', 'detail', 'approved', now(), true)",
+    )
+    .bind(&p)
+    .bind(&manual_char)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Change product name so neither character matches anymore, then regenerate candidates.
+    set(&pool, "UPDATE products SET name = '無題のグッズ'").await;
+    make(&pool, &p).await;
+
+    let rows: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT c.name, pc.judgement, pc.added_manually
+         FROM product_characters pc JOIN characters c ON c.id = pc.character_id
+         WHERE pc.product_id = $1::text::uuid
+         ORDER BY c.name",
+    )
+    .bind(&p)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("天宮ひかり".to_owned(), Some("approved".to_owned()), true),
+            ("星野灯子".to_owned(), Some("approved".to_owned()), false),
+        ]
+    );
 }

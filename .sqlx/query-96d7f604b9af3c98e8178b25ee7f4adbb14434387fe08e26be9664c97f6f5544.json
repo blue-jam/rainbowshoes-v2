@@ -1,0 +1,79 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT subject AS \"subject!\",\n                  subject_type AS \"subject_type!\",\n                  name AS \"name!\",\n                  term AS \"term!\",\n                  kind AS \"kind!\",\n                  field AS \"field!\",\n                  judgement,\n                  judged_at,\n                  added_manually AS \"added_manually!\"\n           FROM (\n               SELECT pc.character_id::text AS subject,\n                      'character'::text AS subject_type,\n                      c.name AS name,\n                      pc.term AS term,\n                      pc.kind AS kind,\n                      pc.field AS field,\n                      pc.judgement AS judgement,\n                      to_char(pc.judged_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS judged_at,\n                      pc.added_manually AS added_manually\n               FROM product_characters pc\n               JOIN characters c ON c.id = pc.character_id\n               WHERE pc.product_id = $1::text::uuid\n               UNION ALL\n               SELECT pg.group_id::text AS subject,\n                      'group'::text AS subject_type,\n                      g.name AS name,\n                      pg.term AS term,\n                      pg.kind AS kind,\n                      pg.field AS field,\n                      pg.judgement AS judgement,\n                      to_char(pg.judged_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS judged_at,\n                      false AS added_manually\n               FROM product_groups pg\n               JOIN character_groups g ON g.id = pg.group_id\n               WHERE pg.product_id = $1::text::uuid\n           ) combined\n           ORDER BY subject_type ASC, subject ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "subject!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "subject_type!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "term!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "field!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "judgement",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "judged_at",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "added_manually!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "96d7f604b9af3c98e8178b25ee7f4adbb14434387fe08e26be9664c97f6f5544"
+}

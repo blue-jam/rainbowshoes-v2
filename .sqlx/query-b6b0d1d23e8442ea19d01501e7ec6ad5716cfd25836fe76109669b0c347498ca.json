@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pc.product_id::text AS \"product_id!\",\n                  pc.character_id::text AS \"character_id!\",\n                  pc.judgement AS \"judgement!\",\n                  pc.added_manually AS \"added_manually!\"\n           FROM product_characters pc\n           JOIN product_reviews pr ON pr.product_id = pc.product_id\n           WHERE pr.status = 'completed'\n             AND pc.judgement IS NOT NULL\n           ORDER BY pc.product_id ASC, pc.character_id ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "character_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "judgement!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product_characters",
+            "name": "judgement"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "added_manually!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "product_characters",
+            "name": "added_manually"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      true,
+      false
+    ]
+  },
+  "hash": "b6b0d1d23e8442ea19d01501e7ec6ad5716cfd25836fe76109669b0c347498ca"
+}

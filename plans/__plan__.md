@@ -10,3 +10,4 @@
 - [M2: 次に読むページの選択](m2-next-page.md)
 - [M3-1: 候補生成](m3-candidates.md)
 - [M3: キャラクター判定の全体](m3-judgement.md)
+- [M3-4: 確認画面と評価データ](m3-review.md)

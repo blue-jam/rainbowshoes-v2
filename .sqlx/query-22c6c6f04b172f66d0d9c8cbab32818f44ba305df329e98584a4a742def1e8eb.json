@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pg.product_id::text AS \"product_id!\",\n                  pg.group_id::text AS \"group_id!\",\n                  pg.judgement AS \"judgement!\"\n           FROM product_groups pg\n           JOIN product_reviews pr ON pr.product_id = pg.product_id\n           WHERE pr.status = 'completed'\n             AND pg.judgement IS NOT NULL\n           ORDER BY pg.product_id ASC, pg.group_id ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "group_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "judgement!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product_groups",
+            "name": "judgement"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      true
+    ]
+  },
+  "hash": "22c6c6f04b172f66d0d9c8cbab32818f44ba305df329e98584a4a742def1e8eb"
+}

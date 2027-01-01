@@ -1,0 +1,96 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id::text AS \"product_id!\",\n                  p.name AS \"name!\",\n                  p.work_id::text AS work_id,\n                  w.name AS \"work_name?\",\n                  COALESCE(pr.status, 'pending') AS \"review_status!\",\n                  (\n                      (SELECT count(*) FROM product_characters pc WHERE pc.product_id = p.id)\n                      + (SELECT count(*) FROM product_groups pg WHERE pg.product_id = p.id)\n                  ) AS \"candidate_count!\",\n                  (\n                      (SELECT count(*) FROM product_characters pc WHERE pc.product_id = p.id AND pc.judgement IS NULL)\n                      + (SELECT count(*) FROM product_groups pg WHERE pg.product_id = p.id AND pg.judgement IS NULL)\n                  ) AS \"unjudged_count!\",\n                  to_char(pr.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS completed_at,\n                  pr.completed_by AS \"completed_by?\"\n           FROM products p\n           LEFT JOIN works w ON w.id = p.work_id\n           LEFT JOIN product_reviews pr ON pr.product_id = p.id\n           WHERE ($1::text IS NULL OR COALESCE(pr.status, 'pending') = $1)\n             AND ($2::text IS NULL OR p.id > $2::text::uuid)\n           ORDER BY p.id ASC\n           LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "work_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "work_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "works",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "review_status!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "candidate_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "unjudged_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "completed_at",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "completed_by?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product_reviews",
+            "name": "completed_by"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      null,
+      false,
+      null,
+      null,
+      null,
+      null,
+      true
+    ]
+  },
+  "hash": "f73ed04201449fcbd297be162a220b10863f68aa9157c55429b4431cb41438ac"
+}

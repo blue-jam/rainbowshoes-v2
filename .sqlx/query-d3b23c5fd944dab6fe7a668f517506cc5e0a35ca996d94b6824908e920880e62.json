@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM product_characters\n         WHERE product_id = $1::text::uuid AND character_id = $2::text::uuid\n           AND added_manually = true",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d3b23c5fd944dab6fe7a668f517506cc5e0a35ca996d94b6824908e920880e62"
+}

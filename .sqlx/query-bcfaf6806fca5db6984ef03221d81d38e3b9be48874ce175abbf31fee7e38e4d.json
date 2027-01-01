@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT work_id::text AS \"work_id!\", bucket AS \"bucket!\"\n           FROM evaluation_buckets\n           ORDER BY work_id ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "work_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "bucket!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "evaluation_buckets",
+            "name": "bucket"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      false
+    ]
+  },
+  "hash": "bcfaf6806fca5db6984ef03221d81d38e3b9be48874ce175abbf31fee7e38e4d"
+}

@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO product_characters (\n               product_id, character_id, term, kind, field, judgement, judged_at, added_manually\n           )\n           VALUES (\n               $1::text::uuid, $2::text::uuid, $3, 'full_name', 'detail', 'approved', now(), true\n           )\n           RETURNING to_char(judged_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS \"judged_at!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "judged_at!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a8a96d6d353fdc1a554fe2a33240986842bf0ebf951bb04b9573a8b3befb9b16"
+}

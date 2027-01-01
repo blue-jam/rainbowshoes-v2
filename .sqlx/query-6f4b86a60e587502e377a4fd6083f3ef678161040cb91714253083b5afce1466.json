@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT judgement\n           FROM product_groups\n           WHERE product_id = $1::text::uuid AND group_id = $2::text::uuid",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "judgement",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "product_groups",
+            "name": "judgement"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "6f4b86a60e587502e377a4fd6083f3ef678161040cb91714253083b5afce1466"
+}
