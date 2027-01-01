@@ -790,6 +790,7 @@ fn candidate_row_to_item(row: ProductCandidateRow) -> AdminCandidateItem {
 }
 
 /// Lists products for admin review with optional status filter and cursor pagination.
+// TRUSTED: utoipa generates an OpenAPI description type next to the handler; verified code never uses it.
 #[utoipa::path(
     get,
     path = "/products",
@@ -886,6 +887,7 @@ pub async fn list_products(state: State<AdminAppState>, query: RawQuery) -> Resp
 }
 
 /// Gets detailed product information, candidates, and UTF-16 highlight ranges.
+// TRUSTED: utoipa generates an OpenAPI description type next to the handler; verified code never uses it.
 #[utoipa::path(
     get,
     path = "/products/{product_id}",
@@ -987,6 +989,7 @@ fn build_like_pattern(raw_query: &str) -> Option<String> {
 }
 
 /// Searches registered characters by name/alias and optional work ID.
+// TRUSTED: utoipa generates an OpenAPI description type next to the handler; verified code never uses it.
 #[utoipa::path(
     get,
     path = "/characters",
@@ -1173,6 +1176,7 @@ async fn handle_judge_candidate(
 }
 
 /// Approves a character or group candidate on a pending product.
+// TRUSTED: utoipa generates an OpenAPI description type next to the handler; verified code never uses it.
 #[utoipa::path(
     post,
     path = "/products/{product_id}/candidates/{subject}/approve",
@@ -1203,6 +1207,7 @@ pub async fn approve_candidate(
 }
 
 /// Rejects a non-manual character or group candidate on a pending product.
+// TRUSTED: utoipa generates an OpenAPI description type next to the handler; verified code never uses it.
 #[utoipa::path(
     post,
     path = "/products/{product_id}/candidates/{subject}/reject",
@@ -1233,6 +1238,7 @@ pub async fn reject_candidate(
 }
 
 /// Manually adds a missing character as an approved candidate (`added_manually = true`).
+// TRUSTED: utoipa generates an OpenAPI description type next to the handler; verified code never uses it.
 #[utoipa::path(
     post,
     path = "/products/{product_id}/characters",
@@ -1323,6 +1329,7 @@ pub async fn add_manual_character(
 }
 
 /// Removes a manually added character (`added_manually = true`) from a pending product.
+// TRUSTED: utoipa generates an OpenAPI description type next to the handler; verified code never uses it.
 #[utoipa::path(
     delete,
     path = "/products/{product_id}/characters/{character_id}",
@@ -1402,6 +1409,7 @@ pub async fn delete_manual_character(
 }
 
 /// Marks a product review as completed once all candidates are judged.
+// TRUSTED: utoipa generates an OpenAPI description type next to the handler; verified code never uses it.
 #[utoipa::path(
     post,
     path = "/products/{product_id}/complete",
@@ -1467,6 +1475,7 @@ pub async fn complete_product_review(
 }
 
 /// Returns evaluation completion summary and per-work bucket distribution using `resolve_work_bucket`.
+// TRUSTED: utoipa generates an OpenAPI description type next to the handler; verified code never uses it.
 #[utoipa::path(
     get,
     path = "/evaluation/summary",
@@ -1607,6 +1616,7 @@ pub async fn get_evaluation_summary(state: State<AdminAppState>, query: RawQuery
 }
 
 /// Sets or updates a manual evaluation bucket override for a work.
+// TRUSTED: utoipa generates an OpenAPI description type next to the handler; verified code never uses it.
 #[utoipa::path(
     put,
     path = "/evaluation/buckets/{work_id}",
@@ -1682,6 +1692,7 @@ pub async fn set_evaluation_bucket(
 }
 
 /// Deletes a manual evaluation bucket override so the work returns to automatic resolution.
+// TRUSTED: utoipa generates an OpenAPI description type next to the handler; verified code never uses it.
 #[utoipa::path(
     delete,
     path = "/evaluation/buckets/{work_id}",
