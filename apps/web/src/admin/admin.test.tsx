@@ -80,6 +80,13 @@ describe("validateAdminBasicEnv & assertValidAdminBasicEnv", () => {
 });
 
 describe("constantTimeEqual & verifyBasicAuthHeader", () => {
+  it("preserves a leading Unicode character in the configured username", async () => {
+    const user = "\uFEFFreviewer";
+    await expect(
+      verifyBasicAuthHeader(basicHeader(user, TEST_PASS), user, TEST_PASS),
+    ).resolves.toBe(true);
+  });
+
   it("compares strings of differing lengths without throwing RangeError", async () => {
     await expect(constantTimeEqual("short", "a-much-longer-secret-string")).resolves.toBe(false);
     await expect(constantTimeEqual("", "non-empty")).resolves.toBe(false);

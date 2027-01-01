@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
-use unicode_normalization::char::canonical_combining_class;
+use unicode_normalization::char::{canonical_combining_class, compose, decompose_compatible};
 use utoipa::ToSchema;
 
 /// One highlighted occurrence of a candidate term, using UTF-16 code unit offsets `[start, end)`.
@@ -30,48 +30,54 @@ struct NormChar {
     utf16_end: usize,
 }
 
-fn is_hangul_jamo_v_or_t(ch: char) -> bool {
-    matches!(ch as u32, 0x1160..=0x11FF)
-}
-
 fn normalize_text_with_utf16_spans(text: &str) -> Vec<NormChar> {
-    let mut clusters: Vec<(String, usize, usize)> = Vec::new();
-    let mut utf16_pos: usize = 0;
-
+    // Perform NFKC while carrying source spans through decomposition, ordering, and composition.
+    let mut decomposed: Vec<NormChar> = Vec::new();
+    let mut marks_start = 0;
+    let mut utf16_start = 0;
     for ch in text.chars() {
-        let ch_len = ch.len_utf16();
-        let start = utf16_pos;
-        let end = utf16_pos + ch_len;
-        utf16_pos = end;
-
-        let combines_with_prev = !clusters.is_empty()
-            && (canonical_combining_class(ch) != 0 || is_hangul_jamo_v_or_t(ch));
-        if combines_with_prev {
-            if let Some(last) = clusters.last_mut() {
-                last.0.push(ch);
-                last.2 = end;
+        let utf16_end = utf16_start + ch.len_utf16();
+        decompose_compatible(ch, |ch| {
+            if canonical_combining_class(ch) == 0 {
+                decomposed[marks_start..].sort_by_key(|mark| canonical_combining_class(mark.ch));
+                marks_start = decomposed.len() + 1;
             }
-        } else {
-            let mut buf = String::with_capacity(ch.len_utf8());
-            buf.push(ch);
-            clusters.push((buf, start, end));
-        }
-    }
-
-    let mut out = Vec::new();
-    for (cluster, c_start, c_end) in clusters {
-        for nc in cluster.nfkc() {
-            if nc.is_whitespace() {
-                continue;
-            }
-            out.push(NormChar {
-                ch: nc.to_ascii_lowercase(),
-                utf16_start: c_start,
-                utf16_end: c_end,
+            decomposed.push(NormChar {
+                ch,
+                utf16_start,
+                utf16_end,
             });
-        }
+        });
+        utf16_start = utf16_end;
     }
-    out
+    decomposed[marks_start..].sort_by_key(|mark| canonical_combining_class(mark.ch));
+
+    let mut composed: Vec<NormChar> = Vec::with_capacity(decomposed.len());
+    let mut starter: Option<usize> = None;
+    let mut last_class = 0;
+    for part in decomposed {
+        let class = canonical_combining_class(part.ch);
+        if let Some(index) = starter
+            && (last_class == 0 || last_class < class)
+            && let Some(ch) = compose(composed[index].ch, part.ch)
+        {
+            let previous = &mut composed[index];
+            previous.ch = ch;
+            previous.utf16_start = previous.utf16_start.min(part.utf16_start);
+            previous.utf16_end = previous.utf16_end.max(part.utf16_end);
+            continue;
+        }
+        if class == 0 {
+            starter = Some(composed.len());
+        }
+        last_class = class;
+        composed.push(part);
+    }
+    composed.retain(|part| !part.ch.is_whitespace());
+    for part in &mut composed {
+        part.ch = part.ch.to_ascii_lowercase();
+    }
+    composed
 }
 
 fn normalize_term(term: &str) -> Vec<char> {
@@ -112,8 +118,11 @@ pub fn compute_highlights(
         while pos + needle.len() <= haystack.len() {
             let matched = (0..needle.len()).all(|k| haystack[pos + k].ch == needle[k]);
             if matched {
-                let start = haystack[pos].utf16_start;
-                let end = haystack[pos + needle.len() - 1].utf16_end;
+                let first = haystack[pos];
+                let (start, end) = haystack[pos + 1..pos + needle.len()].iter().fold(
+                    (first.utf16_start, first.utf16_end),
+                    |(start, end), part| (start.min(part.utf16_start), end.max(part.utf16_end)),
+                );
                 unique.insert((cand.field.to_owned(), start, end, cand.term.to_owned()));
                 pos += needle.len();
             } else {
@@ -205,6 +214,24 @@ mod tests {
         let ranges = compute_highlights(name, None, &cands);
         assert_eq!(ranges.len(), 1);
         assert_eq!(utf16_slice(name, ranges[0].start, ranges[0].end), "㈱");
+    }
+
+    #[test]
+    fn maps_nfkc_composition_and_reordered_marks_to_original_utf16() {
+        let name = "😀ｶﾞ A\u{0315}\u{0300}";
+        for (term, expected) in [("ガ", (2, 4)), ("À\u{0315}", (5, 8))] {
+            let ranges = compute_highlights(
+                name,
+                None,
+                &[HighlightCandidate {
+                    field: "product_name",
+                    term,
+                    added_manually: false,
+                }],
+            );
+            assert_eq!(ranges.len(), 1);
+            assert_eq!((ranges[0].start, ranges[0].end), expected);
+        }
     }
 
     #[test]

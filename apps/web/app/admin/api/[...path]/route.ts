@@ -94,7 +94,7 @@ async function handleProxy(request: NextRequest, context: RouteContext): Promise
       redirect: "manual",
     });
   } catch {
-    return problemJsonResponse(502, "Failed to reach internal admin API", pathname);
+    return problemJsonResponse(500, "Failed to reach internal admin API", pathname);
   }
 
   const responseHeaders = new Headers();
@@ -105,6 +105,10 @@ async function handleProxy(request: NextRequest, context: RouteContext): Promise
   const wwwAuth = upstreamResponse.headers.get("www-authenticate");
   if (wwwAuth) {
     responseHeaders.set("WWW-Authenticate", wwwAuth);
+  }
+  const allow = upstreamResponse.headers.get("allow");
+  if (allow) {
+    responseHeaders.set("Allow", allow);
   }
   responseHeaders.set("Cache-Control", "no-store");
 
@@ -134,3 +138,5 @@ export async function PUT(request: NextRequest, context: RouteContext) {
 export async function DELETE(request: NextRequest, context: RouteContext) {
   return handleProxy(request, context);
 }
+
+export { handleProxy as HEAD, handleProxy as OPTIONS, handleProxy as PATCH };

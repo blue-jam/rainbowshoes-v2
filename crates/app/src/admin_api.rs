@@ -377,27 +377,51 @@ fn is_rfc9110_quoted_string(s: &str) -> bool {
 /// Validates RFC 9110 `Content-Type` header for `application/json` (case-insensitive `type/subtype`,
 /// optional valid parameters like `; charset=utf-8`).
 pub fn is_valid_json_content_type(raw: &str) -> bool {
-    let mut parts = raw.split(';');
-    let Some(media_type_raw) = parts.next() else {
-        return false;
-    };
-    let media_type = media_type_raw.trim_matches(|c| c == ' ' || c == '\t');
-    if !media_type.eq_ignore_ascii_case("application/json") {
+    let (media_type, mut parameters) = raw.split_once(';').unwrap_or((raw, ""));
+    if !media_type
+        .trim_matches([' ', '\t'])
+        .eq_ignore_ascii_case("application/json")
+    {
         return false;
     }
-    for param_raw in parts {
-        let param = param_raw.trim_matches(|c| c == ' ' || c == '\t');
-        let Some((name, value)) = param.split_once('=') else {
+    if !raw.contains(';') {
+        return true;
+    }
+
+    loop {
+        let Some((name, remainder)) = parameters.trim_start_matches([' ', '\t']).split_once('=')
+        else {
             return false;
         };
         if !is_rfc9110_token(name) {
             return false;
         }
-        if !(is_rfc9110_token(value) || is_rfc9110_quoted_string(value)) {
+        let end = if let Some(quoted) = remainder.strip_prefix('"') {
+            let mut escaped = false;
+            let Some((closing, _)) = quoted.bytes().enumerate().find(|&(_, byte)| {
+                let closes = byte == b'"' && !escaped;
+                escaped = byte == b'\\' && !escaped;
+                closes
+            }) else {
+                return false;
+            };
+            closing + 2
+        } else {
+            remainder.find([';', ' ', '\t']).unwrap_or(remainder.len())
+        };
+        let (value, tail) = remainder.split_at(end);
+        if !is_rfc9110_token(value) && !is_rfc9110_quoted_string(value) {
             return false;
         }
+        let tail = tail.trim_start_matches([' ', '\t']);
+        if tail.is_empty() {
+            return true;
+        }
+        let Some(next) = tail.strip_prefix(';') else {
+            return false;
+        };
+        parameters = next;
     }
-    true
 }
 
 /// Middleware mounted inside `require_admin_basic_auth`: enforces `Content-Type: application/json`
@@ -419,7 +443,29 @@ pub async fn require_json_content_type(req: Request, next: Next) -> Response {
             );
         }
     }
-    next.run(req).await
+    let path = req.uri().path().to_owned();
+    let response = next.run(req).await;
+    let status = response.status();
+    if !(status.is_client_error() || status.is_server_error())
+        || response.headers().get(header::CONTENT_TYPE)
+            == Some(&HeaderValue::from_static("application/problem+json"))
+    {
+        return response;
+    }
+
+    // Axum may reject a request before calling the handler, such as for an oversized body.
+    let (status, detail) = match status {
+        StatusCode::PAYLOAD_TOO_LARGE => (StatusCode::BAD_REQUEST, "Request body is too large"),
+        _ => (
+            status,
+            status.canonical_reason().unwrap_or("Request failed"),
+        ),
+    };
+    let mut problem = problem_response(status, detail, &path);
+    if let Some(allow) = response.headers().get(header::ALLOW) {
+        problem.headers_mut().insert(header::ALLOW, allow.clone());
+    }
+    problem
 }
 
 /// Fallback for unmatched paths under `/api/v1/admin` (runs inside auth middleware).
@@ -1805,6 +1851,9 @@ mod tests {
         ));
         assert!(is_valid_json_content_type(
             "Application/Json ; charset=\"utf-8\""
+        ));
+        assert!(is_valid_json_content_type(
+            "application/json; example=\"a;b\"; charset=utf-8"
         ));
         assert!(!is_valid_json_content_type("text/plain"));
         assert!(!is_valid_json_content_type("application/json;"));

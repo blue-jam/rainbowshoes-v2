@@ -16,7 +16,7 @@ use rainbowshoes_domain::review::{
     BucketSource, EvaluationBucket, WorkIdBytes, resolve_work_bucket,
 };
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use tower::ServiceExt;
 
 const TEST_USER: &str = "reviewer";
@@ -196,10 +196,11 @@ async fn insert_group_candidate(
     .unwrap();
 }
 
-#[tokio::test]
-async fn unauthorized_products_returns_401_without_db_access() {
-    // Using an unreachable DB guarantees 0 DB queries were attempted before returning 401.
-    let router = http::router(unreachable_db(), test_auth());
+#[sqlx::test(migrations = "../../migrations")]
+async fn unauthorized_products_returns_401_without_db_access(pool: PgPool) {
+    // The router uses a fresh lazy pool. A query would open a connection to the test database.
+    let router_pool = PgPoolOptions::new().connect_lazy_with((*pool.connect_options()).clone());
+    let router = http::router(Db::from_pool(router_pool.clone()), test_auth());
     let req = Request::builder()
         .method(Method::GET)
         .uri("/api/v1/admin/products")
@@ -218,6 +219,7 @@ async fn unauthorized_products_returns_401_without_db_access() {
         Some("Basic realm=\"admin\"")
     );
     assert_problem_json(status, &headers, &body);
+    assert_eq!(router_pool.size(), 0);
 }
 
 #[tokio::test]
@@ -274,6 +276,20 @@ fn invalid_admin_basic_env_prevents_startup() {
         ]))
         .is_ok()
     );
+}
+
+#[tokio::test]
+async fn unsupported_admin_method_returns_problem_details() {
+    let request = Request::builder()
+        .method(Method::PATCH)
+        .uri("/api/v1/admin/products")
+        .header(header::AUTHORIZATION, valid_auth_header())
+        .body(Body::empty())
+        .unwrap();
+    let (status, headers, body) = send(http::router(unreachable_db(), test_auth()), request).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert!(headers[header::ALLOW].to_str().unwrap().contains("GET"));
+    assert_problem_json(status, &headers, &body);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -715,7 +731,7 @@ async fn product_detail_utf16_highlights_and_multi_work_character_search(pool: P
     .await;
     insert_char_candidate(&pool, &p, &c1, "さくら", "alias", "product_name").await;
 
-    let db = Db::from_pool(pool);
+    let db = Db::from_pool(pool.clone());
 
     // Product detail + UTF-16 highlights (emoji takes 2 UTF-16 units -> さくら starts at 2, ends at 5)
     let (status, _, detail) = send(
@@ -752,7 +768,15 @@ async fn product_detail_utf16_highlights_and_multi_work_character_search(pool: P
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["character_id"], c1);
     assert_eq!(items[0]["works"].as_array().unwrap().len(), 2);
-    assert_eq!(items[0]["aliases"], json!(["アリス", "さくら"]));
+    let aliases: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM character_aliases WHERE character_id = $1::text::uuid ORDER BY name",
+    )
+    .bind(&c1)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(aliases.len(), 2);
+    assert_eq!(items[0]["aliases"], json!(aliases));
 
     // Empty / whitespace query is treated as unset
     let (status, _, search_empty) = send(

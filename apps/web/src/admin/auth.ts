@@ -85,11 +85,14 @@ function decodeStrictBase64Utf8(token: string): string | null {
   }
   try {
     const binary = atob(token);
+    if (btoa(binary) !== token) {
+      return null;
+    }
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return null;
   }
