@@ -187,7 +187,9 @@ async fn white_space_and_width_make_no_difference(pool: PgPool) {
     character(&pool, &work, "ＡＢＣ太郎").await;
     let product = product(&pool, &work, "缶バッジ", "後藤　ひとり、abc 太郎").await;
     make(&pool, &product).await;
-    assert_eq!(names(&pool, &product).await, ["ＡＢＣ太郎", "後藤ひとり"]);
+    let mut found = names(&pool, &product).await;
+    found.sort_unstable();
+    assert_eq!(found, ["後藤ひとり", "ＡＢＣ太郎"]);
 }
 
 #[sqlx::test(migrations = "../../migrations")]

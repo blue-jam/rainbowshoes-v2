@@ -2689,18 +2689,21 @@ ADR 0001 に従い `requires`/`ensures` は名前付き spec 関数の呼び出�
 ## Trusted Computing Base
 
 **Axum header parsing, middleware routing, and forwarding adapter** *(assumed)*:
-`Authorization` / `Content-Type` ヘッダーのパース、`OpenApiRouter` への `route_layer` 適用順序（`require_admin_basic_auth` → `require_json_content_type`）、`forward_authenticated_admin_request` が `next.run(req)` を 1 回呼んでその応答を返すこと、およびレスポンス組み立てが HTTP 仕様どおりである。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/http.rs#L13-L21)
+`Authorization` / `Content-Type` ヘッダーのパース、`OpenApiRouter` へのミドルウェア適用順序（`require_admin_basic_auth` → `require_json_content_type`）、`forward_authenticated_admin_request` が `next.run(req)` を 1 回呼んでその応答を返すこと、およびレスポンス組み立てが HTTP 仕様どおりである。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/c90862cc4a5dcd304033028301cd1407c09a1877/crates/app/src/http.rs#L37-L45)
 
 **Base64 decoding, `split_once(':')`, and constant-time credential comparison** *(assumed)*:
-ランタイム Basic 認証ヘッダーの検証結果（スキームは ASCII 大文字小文字無視）が spec 述語 `basic_credentials_match` と一致し、定数時間比較を行う。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/config.rs#L1-L40)
+ランタイム Basic 認証ヘッダーの検証結果（スキームは ASCII 大文字小文字無視）が spec 述語 `basic_credentials_match` と一致し、定数時間比較を行う。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/c90862cc4a5dcd304033028301cd1407c09a1877/crates/app/src/admin_api.rs#L263-L321)
 
 **SQLx/PostgreSQL execution** *(assumed)*:
-SQL が指定トランザクション分離・`FOR UPDATE` 直列化・制約・UPSERT 条件で実行され、`load_evaluation_snapshot` および `GET /evaluation/summary` が単一の `REPEATABLE READ READ ONLY` トランザクション内で確認完了商品（`product_id ASC`、重複なし）・作品商品数・手動バケット・候補判定 ID 集合（`judgement IS NOT NULL` のみ、UUID 昇順）を一貫したスナップショットとして読む。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/candidate_store.rs#L235-L352)
+SQL が指定トランザクション分離・`FOR UPDATE` 直列化・制約・UPSERT 条件で実行され、`load_evaluation_snapshot` および `GET /evaluation/summary` が単一の `REPEATABLE READ READ ONLY` トランザクション内で確認完了商品（`product_id ASC`、重複なし）・作品商品数・手動バケット・候補判定 ID 集合（`judgement IS NOT NULL` のみ、UUID 昇順）を一貫したスナップショットとして読む。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/c90862cc4a5dcd304033028301cd1407c09a1877/crates/app/src/admin_api.rs#L655)
+
+**Evaluation records query and response adapters** *(assumed)*:
+クエリ解析が `cursor`、`limit`、`bucket` の入力契約を実装し、応答の組み立てが証明済みのページとスナップショットのメタデータを 200 JSON に変換する。統合テストで無効クエリの拒否とページの内容を照合する。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/c90862cc4a5dcd304033028301cd1407c09a1877/crates/app/src/admin.rs#L260-L341)
 
 **Utoipa generation** *(assumed)*:
-ルート定義から OpenAPI を整合して生成する。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/crates/app/src/http.rs#L13-L25)
+ルート定義から OpenAPI を整合して生成する。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/c90862cc4a5dcd304033028301cd1407c09a1877/crates/app/src/http.rs#L59-L68)
 
 **Web (Next.js) Basic Auth, startup validation, and Origin validation** *(assumed)*:
-Verus 検証対象外の TypeScript 実装であり、`instrumentation.ts` 起動時検証・`/admin` ミドルウェアの Basic 認証と `503` フェイルクローズ・`/admin/api/**` の `Origin` (`ADMIN_ALLOWED_ORIGIN`) 検証は Vitest と Playwright 統合テストで担保する。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/e0b0128ec110624a5ac11072acb5c2bb37bda49f/plans/m3-judgement.md#L118-L135)
+Verus 検証対象外の TypeScript 実装であり、`instrumentation.ts` 起動時検証・`/admin` ミドルウェアの Basic 認証と `503` フェイルクローズ・`/admin/api/**` の `Origin` (`ADMIN_ALLOWED_ORIGIN`) 検証は Vitest と Playwright 統合テストで担保する。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/c90862cc4a5dcd304033028301cd1407c09a1877/apps/web/instrumentation.ts#L1-L9)
 
 </details>
