@@ -82,9 +82,17 @@ async function handleProxy(request: NextRequest, context: RouteContext): Promise
   }
 
   const hasBody = request.method === "POST" || request.method === "PUT";
-  const body = hasBody ? await request.arrayBuffer() : undefined;
+  let body: ArrayBuffer | undefined;
+  if (hasBody) {
+    try {
+      body = await request.arrayBuffer();
+    } catch {
+      return problemJsonResponse(400, "Failed to read request body", pathname);
+    }
+  }
 
   let upstreamResponse: Response;
+  let responseBody: ArrayBuffer | null;
   try {
     upstreamResponse = await fetch(upstreamUrl, {
       method: request.method,
@@ -93,8 +101,9 @@ async function handleProxy(request: NextRequest, context: RouteContext): Promise
       cache: "no-store",
       redirect: "manual",
     });
+    responseBody = upstreamResponse.status === 204 ? null : await upstreamResponse.arrayBuffer();
   } catch {
-    return problemJsonResponse(500, "Failed to reach internal admin API", pathname);
+    return problemJsonResponse(500, "Failed to read the internal admin API response", pathname);
   }
 
   const responseHeaders = new Headers();
@@ -112,11 +121,6 @@ async function handleProxy(request: NextRequest, context: RouteContext): Promise
   }
   responseHeaders.set("Cache-Control", "no-store");
 
-  if (upstreamResponse.status === 204) {
-    return new Response(null, { status: 204, headers: responseHeaders });
-  }
-
-  const responseBody = await upstreamResponse.arrayBuffer();
   return new Response(responseBody, {
     status: upstreamResponse.status,
     headers: responseHeaders,

@@ -19,10 +19,14 @@
 ```bash
 docker compose up -d --wait
 export DATABASE_URL=postgres://rainbowshoes:rainbowshoes@localhost:5432/rainbowshoes
+export ADMIN_BASIC_USER=reviewer
+export ADMIN_BASIC_PASSWORD=local-admin-password-only
 cargo run --bin api
 cargo run --bin worker
 cd apps/web && pnpm install && pnpm dev
 ```
+
+API と Web の起動時に、同じ管理者資格情報を両方のプロセスに渡します。ユーザー名は空欄と `:` を含む値を拒否し、パスワードは Unicode で 20 文字以上必要です。開発用の値で `http://127.0.0.1:3000/admin` にアクセスできます。開発環境で `ADMIN_ALLOWED_ORIGIN` を省略するとリクエスト先のオリジンを使い、`API_INTERNAL_URL` は `http://127.0.0.1:8080` になります。
 
 worker はマスタがないと、起動してすぐ取り込みを始めます。Wikipedia のダンプ(約 4.8 GB)を受信するので、通信量に注意してください。1回だけ実行する場合は `cargo run --bin worker import-masters` です。失敗や中断の後24時間は、worker は自動では始めません。
 

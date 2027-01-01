@@ -2695,7 +2695,10 @@ ADR 0001 に従い `requires`/`ensures` は名前付き spec 関数の呼び出�
 ランタイム Basic 認証ヘッダーの検証結果（スキームは ASCII 大文字小文字無視）が spec 述語 `basic_credentials_match` と一致し、定数時間比較を行う。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/c90862cc4a5dcd304033028301cd1407c09a1877/crates/app/src/admin_api.rs#L263-L321)
 
 **SQLx/PostgreSQL execution** *(assumed)*:
-SQL が指定トランザクション分離・`FOR UPDATE` 直列化・制約・UPSERT 条件で実行され、`load_evaluation_snapshot` および `GET /evaluation/summary` が単一の `REPEATABLE READ READ ONLY` トランザクション内で確認完了商品（`product_id ASC`、重複なし）・作品商品数・手動バケット・候補判定 ID 集合（`judgement IS NOT NULL` のみ、UUID 昇順）を一貫したスナップショットとして読む。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/c90862cc4a5dcd304033028301cd1407c09a1877/crates/app/src/admin_api.rs#L655)
+SQL が指定トランザクション分離・`FOR UPDATE` 直列化・制約・UPSERT 条件で実行される。評価レコードの読込は、単一の `REPEATABLE READ READ ONLY` トランザクション内で確認完了商品（`product_id ASC`、重複なし）・作品商品数・手動バケット・候補判定 ID 集合（`judgement IS NOT NULL` のみ、UUID 昇順）を一貫したスナップショットとして読む。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/c90862cc4a5dcd304033028301cd1407c09a1877/crates/app/src/admin_store.rs#L770)
+
+**Evaluation summary SQL** *(assumed)*:
+`GET /evaluation/summary` の集計は単一の `REPEATABLE READ READ ONLY` トランザクションで商品と作品の件数、手動バケットを読む。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/c90862cc4a5dcd304033028301cd1407c09a1877/crates/app/src/admin_store.rs#L700)
 
 **Evaluation records query and response adapters** *(assumed)*:
 クエリ解析が `cursor`、`limit`、`bucket` の入力契約を実装し、応答の組み立てが証明済みのページとスナップショットのメタデータを 200 JSON に変換する。統合テストで無効クエリの拒否とページの内容を照合する。→ [the contract it is assumed to keep](https://github.com/blue-jam/rainbowshoes-v2/blob/c90862cc4a5dcd304033028301cd1407c09a1877/crates/app/src/admin.rs#L260-L341)

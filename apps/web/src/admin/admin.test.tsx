@@ -194,6 +194,21 @@ describe("proxy middleware & /admin/api route handler precedence", () => {
     expect(res.headers.get("www-authenticate")).toBe('Basic realm="admin"');
   });
 
+  it("returns Problem Details when reading the internal response fails", async () => {
+    process.env.ADMIN_BASIC_USER = TEST_USER;
+    process.env.ADMIN_BASIC_PASSWORD = TEST_PASS;
+    const upstream = new Response();
+    vi.spyOn(upstream, "arrayBuffer").mockRejectedValueOnce(new TypeError("response interrupted"));
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(upstream);
+
+    const request = new NextRequest("http://127.0.0.1:3100/admin/api/products", {
+      headers: { authorization: basicHeader(TEST_USER, TEST_PASS) },
+    });
+    const response = await GET(request, { params: Promise.resolve({ path: ["products"] }) });
+    expect(response.status).toBe(500);
+    expect(response.headers.get("content-type")).toBe("application/problem+json");
+  });
+
   it("enforces 503 -> 401 -> 403 -> 400 -> upstream in /admin/api/[...path]", async () => {
     process.env.ADMIN_BASIC_USER = TEST_USER;
     process.env.ADMIN_BASIC_PASSWORD = TEST_PASS;
