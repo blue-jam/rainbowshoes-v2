@@ -1611,15 +1611,13 @@ mod spots {
     #[cfg(pdd_refute = "review_pending_product_not_selected")]
     #[test]
     fn refute_pending_product_not_selected() {
-        let mut items: Vec<EvaluationSelectedProduct> = Vec::new();
-        items.push(EvaluationSelectedProduct {
-            product_id: 10,
-            work_id: None,
-            resolved: ResolvedWorkBucket { bucket: None, source: None },
-            source_index: 0,
-        });
-        let page = EvaluationRecordsPage { items, next_cursor: None };
         proof {
+            let e0 = EvaluationSelectedProduct {
+                product_id: 10,
+                work_id: None,
+                resolved: ResolvedWorkBucket { bucket: None, source: None },
+                source_index: 0,
+            };
             let products = seq![
                 EvaluationCandidateProduct {
                     product_id: 10,
@@ -1632,13 +1630,15 @@ mod spots {
                 limit: 10,
                 bucket: EvaluationBucketFilter::Any,
             };
-            assert(evaluation_page_contains_only_completed_matching_products_in_order(
-                products,
-                Seq::<ManualWorkBucket>::empty(),
-                Seq::<WorkProductCount>::empty(),
-                q,
-                page,
-            ));
+            assert forall|page: EvaluationRecordsPage|
+                page.items@ == seq![e0] && page.next_cursor is None implies
+                #[trigger] evaluation_page_contains_only_completed_matching_products_in_order(
+                    products,
+                    Seq::<ManualWorkBucket>::empty(),
+                    Seq::<WorkProductCount>::empty(),
+                    q,
+                    page,
+                ) by {}
         }
     }
 
@@ -1655,15 +1655,13 @@ mod spots {
     #[cfg(pdd_refute = "review_exact_limit_has_no_next_cursor")]
     #[test]
     fn refute_exact_limit_has_no_next_cursor() {
-        let mut items: Vec<EvaluationSelectedProduct> = Vec::new();
-        items.push(EvaluationSelectedProduct {
-            product_id: 10,
-            work_id: None,
-            resolved: ResolvedWorkBucket { bucket: None, source: None },
-            source_index: 0,
-        });
-        let page = EvaluationRecordsPage { items, next_cursor: Some(10) };
         proof {
+            let e0 = EvaluationSelectedProduct {
+                product_id: 10,
+                work_id: None,
+                resolved: ResolvedWorkBucket { bucket: None, source: None },
+                source_index: 0,
+            };
             let products = seq![
                 EvaluationCandidateProduct {
                     product_id: 10,
@@ -1676,13 +1674,15 @@ mod spots {
                 limit: 1,
                 bucket: EvaluationBucketFilter::Any,
             };
-            assert(evaluation_page_contains_only_completed_matching_products_in_order(
-                products,
-                Seq::<ManualWorkBucket>::empty(),
-                Seq::<WorkProductCount>::empty(),
-                q,
-                page,
-            ));
+            assert forall|page: EvaluationRecordsPage|
+                page.items@ == seq![e0] && page.next_cursor == Some(10u128) implies
+                #[trigger] evaluation_page_contains_only_completed_matching_products_in_order(
+                    products,
+                    Seq::<ManualWorkBucket>::empty(),
+                    Seq::<WorkProductCount>::empty(),
+                    q,
+                    page,
+                ) by {}
         }
     }
 
@@ -1690,15 +1690,13 @@ mod spots {
     #[cfg(pdd_refute = "review_overflow_requires_next_cursor")]
     #[test]
     fn refute_overflow_requires_next_cursor() {
-        let mut items: Vec<EvaluationSelectedProduct> = Vec::new();
-        items.push(EvaluationSelectedProduct {
-            product_id: 10,
-            work_id: None,
-            resolved: ResolvedWorkBucket { bucket: None, source: None },
-            source_index: 0,
-        });
-        let page = EvaluationRecordsPage { items, next_cursor: None };
         proof {
+            let e0 = EvaluationSelectedProduct {
+                product_id: 10,
+                work_id: None,
+                resolved: ResolvedWorkBucket { bucket: None, source: None },
+                source_index: 0,
+            };
             let products = seq![
                 EvaluationCandidateProduct {
                     product_id: 10,
@@ -1716,13 +1714,15 @@ mod spots {
                 limit: 1,
                 bucket: EvaluationBucketFilter::Any,
             };
-            assert(evaluation_page_contains_only_completed_matching_products_in_order(
-                products,
-                Seq::<ManualWorkBucket>::empty(),
-                Seq::<WorkProductCount>::empty(),
-                q,
-                page,
-            ));
+            assert forall|page: EvaluationRecordsPage|
+                page.items@ == seq![e0] && page.next_cursor is None implies
+                #[trigger] evaluation_page_contains_only_completed_matching_products_in_order(
+                    products,
+                    Seq::<ManualWorkBucket>::empty(),
+                    Seq::<WorkProductCount>::empty(),
+                    q,
+                    page,
+                ) by {}
         }
     }
 
@@ -1730,15 +1730,13 @@ mod spots {
     #[cfg(pdd_refute = "review_wrong_source_index_rejected")]
     #[test]
     fn refute_wrong_source_index_rejected() {
-        let mut items: Vec<EvaluationSelectedProduct> = Vec::new();
-        items.push(EvaluationSelectedProduct {
-            product_id: 20,
-            work_id: None,
-            resolved: ResolvedWorkBucket { bucket: None, source: None },
-            source_index: 0,
-        });
-        let page = EvaluationRecordsPage { items, next_cursor: None };
         proof {
+            let e0 = EvaluationSelectedProduct {
+                product_id: 20,
+                work_id: None,
+                resolved: ResolvedWorkBucket { bucket: None, source: None },
+                source_index: 0,
+            };
             let products = seq![
                 EvaluationCandidateProduct {
                     product_id: 10,
@@ -1756,13 +1754,15 @@ mod spots {
                 limit: 10,
                 bucket: EvaluationBucketFilter::Any,
             };
-            assert(evaluation_page_contains_only_completed_matching_products_in_order(
-                products,
-                Seq::<ManualWorkBucket>::empty(),
-                Seq::<WorkProductCount>::empty(),
-                q,
-                page,
-            ));
+            assert forall|page: EvaluationRecordsPage|
+                page.items@ == seq![e0] && page.next_cursor is None implies
+                #[trigger] evaluation_page_contains_only_completed_matching_products_in_order(
+                    products,
+                    Seq::<ManualWorkBucket>::empty(),
+                    Seq::<WorkProductCount>::empty(),
+                    q,
+                    page,
+                ) by {}
         }
     }
 
@@ -1770,24 +1770,19 @@ mod spots {
     #[cfg(pdd_refute = "review_out_of_order_page_rejected")]
     #[test]
     fn refute_out_of_order_page_rejected() {
-        let mut items: Vec<EvaluationSelectedProduct> = Vec::new();
-        let e1 = EvaluationSelectedProduct {
-            product_id: 20,
-            work_id: None,
-            resolved: ResolvedWorkBucket { bucket: None, source: None },
-            source_index: 1,
-        };
-        let e0 = EvaluationSelectedProduct {
-            product_id: 10,
-            work_id: None,
-            resolved: ResolvedWorkBucket { bucket: None, source: None },
-            source_index: 0,
-        };
-        items.push(e1);
-        items.push(e0);
-        let page = EvaluationRecordsPage { items, next_cursor: None };
         proof {
-            assert(page.items@ =~= seq![e1, e0]);
+            let e1 = EvaluationSelectedProduct {
+                product_id: 20,
+                work_id: None,
+                resolved: ResolvedWorkBucket { bucket: None, source: None },
+                source_index: 1,
+            };
+            let e0 = EvaluationSelectedProduct {
+                product_id: 10,
+                work_id: None,
+                resolved: ResolvedWorkBucket { bucket: None, source: None },
+                source_index: 0,
+            };
             let products = seq![
                 EvaluationCandidateProduct {
                     product_id: 10,
@@ -1805,13 +1800,15 @@ mod spots {
                 limit: 10,
                 bucket: EvaluationBucketFilter::Any,
             };
-            assert(evaluation_page_contains_only_completed_matching_products_in_order(
-                products,
-                Seq::<ManualWorkBucket>::empty(),
-                Seq::<WorkProductCount>::empty(),
-                q,
-                page,
-            ));
+            assert forall|page: EvaluationRecordsPage|
+                page.items@ == seq![e1, e0] && page.next_cursor is None implies
+                #[trigger] evaluation_page_contains_only_completed_matching_products_in_order(
+                    products,
+                    Seq::<ManualWorkBucket>::empty(),
+                    Seq::<WorkProductCount>::empty(),
+                    q,
+                    page,
+                ) by {}
         }
     }
 

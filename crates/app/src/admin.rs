@@ -350,10 +350,10 @@ fn build_evaluation_records_200_response(
         ("bucket" = Option<String>, Query, description = "popular, few_shot, exclude_from_training, or no_work")
     ),
     responses(
-        (status = 200, description = "Evaluation records page", body = EvaluationRecordsResponse),
-        (status = 400, description = "Invalid query parameter", body = ProblemDetails),
-        (status = 401, description = "Basic authentication required", body = ProblemDetails),
-        (status = 500, description = "Internal error", body = ProblemDetails),
+        (status = OK, description = "Evaluation records page", body = EvaluationRecordsResponse),
+        (status = BAD_REQUEST, description = "Invalid query parameter", body = ProblemDetails),
+        (status = UNAUTHORIZED, description = "Basic authentication required", body = ProblemDetails),
+        (status = INTERNAL_SERVER_ERROR, description = "Internal error", body = ProblemDetails),
     )
 )]
 pub async fn get_evaluation_records(
